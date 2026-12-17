@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useEffect, useTransition } from "react"
 import { ShieldCheck, Plus, Trash2, Edit2, AlertCircle } from "lucide-react"
 import { Role } from "@prisma/client"
@@ -40,7 +41,7 @@ export default function ApprovalsSettingsPage() {
         setEditId(null)
         loadRules()
       } catch (err: any) {
-        alert(err.message)
+        notify(err.message)
       }
     })
   }

@@ -1,13 +1,16 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useEffect } from "react"
 import Link from "next/link"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Branch } from "@/lib/types"
 import { Search, Plus, X, Building, MapPin, Edit2, Trash2 } from "lucide-react"
 
+const emptyForm = { code: "", name: "", address: "" }
+
 function BranchDrawer({ open, onClose, onSuccess, initialData }: any) {
-  const [form, setForm] = useState({ code: "", name: "", address: "" })
+  const [form, setForm] = useState(emptyForm)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
 
@@ -16,7 +19,7 @@ function BranchDrawer({ open, onClose, onSuccess, initialData }: any) {
       if (initialData) {
         setForm({ code: initialData.code || "", name: initialData.name || "", address: initialData.address || "" })
       } else {
-        setForm({ code: "", name: "", address: "" })
+        setForm(emptyForm)
       }
       setError("") 
     }
@@ -34,7 +37,9 @@ function BranchDrawer({ open, onClose, onSuccess, initialData }: any) {
         body: JSON.stringify(form),
       })
       if (!res.ok) { const d = await res.json(); throw new Error(d.error || `Failed to ${initialData ? 'update' : 'create'} branch`) }
-      onSuccess(); onClose()
+      setForm(emptyForm)
+      onSuccess()
+      onClose()
     } catch (err: any) { setError(err.message) }
     finally { setSubmitting(false) }
   }
@@ -107,7 +112,7 @@ export default function BranchesPage() {
       if (!res.ok) throw new Error("Failed to delete branch")
       queryClient.invalidateQueries({ queryKey: ['branches'] })
     } catch (err) {
-      alert("Error deleting branch")
+      notify("Could not delete this branch. Check whether any centres still belong to it.")
     }
   }
 

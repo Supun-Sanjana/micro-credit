@@ -1,12 +1,18 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useEffect, useRef } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import Link from "next/link"
 import { Member, Centre } from "@/lib/types"
 import { Search, Plus, X, ChevronDown, Users, MapPin, Hash, Pencil, Trash2 } from "lucide-react"
 
-// ─── Helper ──────────────────────────────────────────────────────────────────
+type MemberListItem = Member & {
+  centre: Centre
+  groupMemberships: { group: { id: string; name: string; groupNumber: number } }[]
+}
+
+// â”€â”€â”€ Helper â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 function initials(name: string) {
   return name
     .split(" ")
@@ -26,7 +32,9 @@ function avatarColor(seed: string) {
   return AVATAR_COLORS[h % AVATAR_COLORS.length]
 }
 
-// ─── Drawer ───────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Drawer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+const emptyForm = { centreId: "", name: "", nic: "", contact1: "" }
+
 function MemberDrawer({
   open, onClose, centres, onSuccess, member
 }: {
@@ -36,7 +44,7 @@ function MemberDrawer({
   onSuccess: () => void
   member?: Member | null
 }) {
-  const [form, setForm] = useState({ centreId: "", name: "", nic: "", contact1: "", groupNumber: "" })
+  const [form, setForm] = useState(emptyForm)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
   const nameRef = useRef<HTMLInputElement>(null)
@@ -49,10 +57,9 @@ function MemberDrawer({
           name: member.name,
           nic: member.nic || "",
           contact1: member.contact1 || "",
-          groupNumber: member.groupNumber ? String(member.groupNumber) : ""
         })
       } else {
-        setForm({ centreId: "", name: "", nic: "", contact1: "", groupNumber: "" })
+        setForm(emptyForm)
       }
       setError("")
       setTimeout(() => nameRef.current?.focus(), 120)
@@ -66,10 +73,12 @@ function MemberDrawer({
       const res = await fetch(member ? `/api/members/${member.id}` : "/api/members", {
         method: member ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, groupNumber: form.groupNumber ? parseInt(form.groupNumber) : undefined }),
+        body: JSON.stringify(form),
       })
       if (!res.ok) { const d = await res.json(); throw new Error(d.error || (member ? "Failed to update" : "Failed to register")) }
-      onSuccess(); onClose()
+      setForm(emptyForm)
+      onSuccess()
+      onClose()
     } catch (err: any) {
       setError(err.message)
     } finally {
@@ -130,7 +139,7 @@ function MemberDrawer({
                 onChange={(e) => setForm({ ...form, centreId: e.target.value })}
                 className={`${inputCls} appearance-none pr-10`}
               >
-                <option value="" disabled>Select centre…</option>
+                <option value="" disabled>Select centreâ€¦</option>
                 {centres.map((c) => (
                   <option key={c.id} value={c.id}>{c.name} ({c.centreCode})</option>
                 ))}
@@ -139,26 +148,14 @@ function MemberDrawer({
             </div>
           </Field>
 
-          <div className="grid grid-cols-2 gap-4">
-            <Field label="National ID">
-              <input
-                placeholder="Optional"
-                value={form.nic}
-                onChange={(e) => setForm({ ...form, nic: e.target.value })}
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Group No.">
-              <input
-                type="number"
-                min="1" max="6"
-                placeholder="1 – 6"
-                value={form.groupNumber}
-                onChange={(e) => setForm({ ...form, groupNumber: e.target.value })}
-                className={inputCls}
-              />
-            </Field>
-          </div>
+          <Field label="National ID">
+            <input
+              placeholder="Optional"
+              value={form.nic}
+              onChange={(e) => setForm({ ...form, nic: e.target.value })}
+              className={inputCls}
+            />
+          </Field>
 
           <Field label="Contact" required>
             <input
@@ -205,7 +202,7 @@ function Field({ label, children, required }: { label: string; children: React.R
   )
 }
 
-// ─── Page ─────────────────────────────────────────────────────────────────────
+// â”€â”€â”€ Page â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 export default function MembersPage() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [editingMember, setEditingMember] = useState<Member | null>(null)
@@ -227,17 +224,29 @@ export default function MembersPage() {
   
   const centres: Centre[] = centresData?.data || centresData || []
 
+  const { data: groupOptions = [] } = useQuery<{ id: string; name: string; centre: { name: string } }[]>({
+    queryKey: ["groups", "options", centreFilter],
+    queryFn: async () => {
+      const params = new URLSearchParams({ view: "options" })
+      if (centreFilter) params.set("centreId", centreFilter)
+      const response = await fetch("/api/groups?" + params.toString())
+      if (!response.ok) throw new Error("Could not load group options.")
+      return response.json()
+    },
+  })
+
   const { data: membersRes, isLoading, isFetching } = useQuery({
-    queryKey: ['members', page, limit, centreFilter],
+    queryKey: ['members', page, limit, centreFilter, groupFilter],
     queryFn: async () => {
       const params = new URLSearchParams({ page: page.toString(), limit: limit.toString() })
       if (centreFilter) params.set("centreId", centreFilter)
+      if (groupFilter) params.set("groupId", groupFilter)
       const res = await fetch(`/api/members?${params.toString()}`)
       return res.json()
     }
   })
 
-  const members: Member[] = membersRes?.data || []
+  const members: MemberListItem[] = membersRes?.data || []
   const total = membersRes?.meta?.total || 0
   const totalPages = membersRes?.meta?.totalPages || 1
 
@@ -251,12 +260,11 @@ export default function MembersPage() {
       }
       queryClient.invalidateQueries({ queryKey: ["members"] })
     } catch (err: any) {
-      alert(err.message)
+      notify(err.message)
     }
   }
 
-  // Client side filtering for search & group (in a real app, these should also go to backend if total is large)
-  // TODO: Move this to a server-side query parameter (e.g., ?search=...) for proper full-database searching
+  // Search within the selected page.
   const filtered = members.filter((m) => {
     const q = search.toLowerCase()
     const matchSearch =
@@ -264,11 +272,8 @@ export default function MembersPage() {
       m.name.toLowerCase().includes(q) ||
       (m.nic ?? "").toLowerCase().includes(q) ||
       (m.memberNumber ?? "").toLowerCase().includes(q)
-    const matchGroup = !groupFilter || String(m.groupNumber) === groupFilter
-    return matchSearch && matchGroup
+    return matchSearch
   })
-
-  const uniqueGroups = [...new Set(members.map((m) => m.groupNumber).filter(Boolean))]
 
   return (
     <div className="flex flex-col h-full">
@@ -306,7 +311,7 @@ export default function MembersPage() {
           <MapPin className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
           <select
             value={centreFilter}
-            onChange={(e) => { setCentreFilter(e.target.value); setPage(1); }}
+            onChange={(e) => { setCentreFilter(e.target.value); setGroupFilter(""); setPage(1); }}
             className="pl-9 pr-8 py-2.5 text-[14px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-lg text-navy-900 dark:text-slate-100 appearance-none outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/10 cursor-pointer transition-all"
           >
             <option value="">All Centres</option>
@@ -319,11 +324,11 @@ export default function MembersPage() {
           <Hash className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
           <select
             value={groupFilter}
-            onChange={(e) => setGroupFilter(e.target.value)}
+            onChange={(e) => { setGroupFilter(e.target.value); setPage(1) }}
             className="pl-9 pr-8 py-2.5 text-[14px] bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-800 rounded-lg text-navy-900 dark:text-slate-100 appearance-none outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-500/10 cursor-pointer transition-all"
           >
             <option value="">All Groups</option>
-            {uniqueGroups.map((g) => <option key={g} value={String(g)}>Group {g}</option>)}
+            {groupOptions.map(group => <option key={group.id} value={group.id}>{group.name} ({group.centre.name})</option>)}
           </select>
           <ChevronDown className="absolute right-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400 pointer-events-none" />
         </div>
@@ -377,7 +382,7 @@ export default function MembersPage() {
                   </td>
                 </tr>
               ) : (
-                filtered.map((m: any) => {
+                filtered.map((m) => {
                   const centre = centres.find((c) => c.id === m.centreId) || m.centre
                   const color = avatarColor(m.id)
                   return (
@@ -416,12 +421,16 @@ export default function MembersPage() {
                         )}
                       </td>
                       <td className="py-3.5 px-4">
-                        {m.groupNumber ? (
-                          <span className="inline-flex items-center gap-1 text-[12px] font-medium bg-navy-50 dark:bg-slate-800 text-navy-700 dark:text-slate-300 border border-transparent dark:border-slate-700 px-2.5 py-0.5 rounded-full">
-                            G{m.groupNumber}
-                          </span>
+                        {m.groupMemberships.length ? (
+                          <div className="flex flex-wrap gap-1">
+                            {m.groupMemberships.map(({ group }) => (
+                              <Link key={group.id} href={"/app/groups/" + group.id} className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-foreground hover:underline">
+                                {group.name}
+                              </Link>
+                            ))}
+                          </div>
                         ) : (
-                          <span className="text-[13px] text-slate-300 dark:text-slate-600">-</span>
+                          <span className="text-sm text-muted-foreground">{m.groupNumber ? "Legacy G" + m.groupNumber : "—"}</span>
                         )}
                       </td>
                       <td className="py-3.5 px-4">

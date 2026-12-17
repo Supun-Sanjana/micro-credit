@@ -5,7 +5,15 @@ import { logAudit } from "@/lib/audit"
 export async function GET(request: Request) {
   try {
     const dal = await getScopedDal()
-    const centreId = new URL(request.url).searchParams.get("centreId")
+    const { searchParams } = new URL(request.url)
+    const centreId = searchParams.get("centreId")
+    if (searchParams.get("view") === "options") {
+      return NextResponse.json(await dal.prisma.group.findMany({
+        where: centreId ? { centreId } : {},
+        select: { id: true, name: true, centre: { select: { name: true } } },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+      }))
+    }
     return NextResponse.json(await dal.prisma.group.findMany({
       where: centreId ? { centreId } : {},
       include: { centre: true, memberships: { where: { status: "ACTIVE" }, include: { member: true } } },

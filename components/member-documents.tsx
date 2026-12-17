@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import React, { useState, useEffect, useRef, useCallback } from "react"
 import {
   Camera,
@@ -296,7 +297,7 @@ export function MemberDocuments({ memberId }: MemberDocumentsProps) {
       const data = await res.json()
       window.open(data.url, '_blank')
     } catch (err: any) {
-      alert(err.message || "Failed to view document")
+      notify(err.message || "Failed to view document")
     }
   }
 

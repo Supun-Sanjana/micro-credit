@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useEffect } from "react"
 import { cacheCollectionSheet, getCachedCollectionSheet, saveRepaymentOffline, getPendingRepayments } from "@/lib/indexed-db"
 import { CheckCircle2, CloudOff, Loader2, ChevronDown, X, MapPin } from "lucide-react"
@@ -26,7 +27,7 @@ export default function CollectionSheetPage({ params }: { params: Promise<{ id: 
   
   const handleCheckIn = () => {
     if (!navigator.geolocation) {
-      alert("Geolocation is not supported by your browser.")
+      notify("Geolocation is not supported by your browser.")
       return
     }
     setCheckingIn(true)
@@ -35,12 +36,12 @@ export default function CollectionSheetPage({ params }: { params: Promise<{ id: 
         await logFieldCheckIn(centreId!, pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
         setCheckedIn(true)
       } catch (e) {
-        alert("Failed to log check in.")
+        notify("Failed to log check in.")
       } finally {
         setCheckingIn(false)
       }
     }, (err) => {
-      alert(`Error fetching location: ${err.message}`)
+      notify(`Error fetching location: ${err.message}`)
       setCheckingIn(false)
     })
   }
@@ -141,7 +142,7 @@ export default function CollectionSheetPage({ params }: { params: Promise<{ id: 
           })
           if (!res.ok) throw new Error("Failed to log missed payment")
         } else {
-          alert("Cannot log missed payments offline yet.")
+          notify("Cannot log missed payments offline yet.")
           throw new Error("Offline")
         }
         setSuccess(prev => ({ ...prev, [activeLoanId]: 'MISSED' }))
@@ -185,7 +186,7 @@ export default function CollectionSheetPage({ params }: { params: Promise<{ id: 
         })
         setSuccess(prev => ({ ...prev, [activeLoanId]: 'PAID' }))
       } else if (err.message !== "Offline") {
-        alert(err.message || "Failed to submit collection")
+        notify(err.message || "Failed to submit collection")
       }
     } finally {
       setSubmitting(false)

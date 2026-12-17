@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState } from "react"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
 import { getCashFlows, upsertCashFlow } from "@/app/actions/cashflow"
@@ -70,7 +71,7 @@ export default function CashFlowPage() {
     },
     onError: (err) => {
       console.error("An error occurred during fetch")
-      alert("Failed to save cash flow record")
+      notify("Could not confirm the cash flow record. Check the list before trying again.")
     },
   })
 

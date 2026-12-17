@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useTransition } from "react"
 import { format } from "date-fns"
 import Link from "next/link"
@@ -108,7 +109,7 @@ export default function ReportsPage() {
     }
 
     if (!dataToExport || dataToExport.length === 0) {
-      alert("No data available to export.")
+      notify("The current report has no rows to export. Try a different date range.")
       return
     }
 

@@ -12,7 +12,7 @@ export default async function FieldLayout({ children }: { children: ReactNode })
   }
 
   return (
-    <div className="max-w-md mx-auto bg-gray-50 min-h-screen flex flex-col relative pb-16">
+    <div data-app-theme className="max-w-md mx-auto bg-background min-h-screen flex flex-col relative pb-16">
       <OfflineIndicator />
       <div className="flex-1 overflow-y-auto">
         {children}

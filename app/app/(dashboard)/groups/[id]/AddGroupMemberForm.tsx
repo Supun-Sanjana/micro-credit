@@ -1,27 +1,36 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState } from "react"
+import { useQueryClient } from "@tanstack/react-query"
 import { addGroupMember } from "@/app/actions/groups"
 
 export function AddGroupMemberForm({ groupId, availableMembers }: { groupId: string, availableMembers: any[] }) {
-  const [isPending, startTransition] = useTransition()
+  const [isPending, setPending] = useState(false)
+  const queryClient = useQueryClient()
   const [error, setError] = useState<string | null>(null)
   
   const [memberId, setMemberId] = useState("")
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!memberId) return
+    if (!memberId || isPending) return
     setError(null)
     
-    startTransition(async () => {
+    setPending(true)
+    try {
       const result = await addGroupMember(groupId, memberId, "MEMBER")
       if (result?.error) {
         setError(result.error)
       } else {
         setMemberId("")
+        void queryClient.invalidateQueries({ queryKey: ["groups"] })
+        void queryClient.invalidateQueries({ queryKey: ["members"] })
       }
-    })
+    } catch {
+      setError("Could not add this member. Check the group before trying again.")
+    } finally {
+      setPending(false)
+    }
   }
 
   return (
@@ -29,7 +38,7 @@ export function AddGroupMemberForm({ groupId, availableMembers }: { groupId: str
       <h2 className="text-[20px] font-sans font-medium text-navy-900 mb-6">
         Add Member
       </h2>
-      {error && <div className="mb-4 text-red-600 text-sm">{error}</div>}
+      {error && <div role="alert" className="mb-4 text-destructive text-sm">{error}</div>}
       <form onSubmit={handleSubmit} className="flex flex-col gap-4">
         <div className="flex flex-col gap-2">
           <label className="text-[15px] text-navy-900 font-sans ml-1">Select Member</label>

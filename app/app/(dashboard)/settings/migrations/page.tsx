@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState } from "react"
 import { Upload, AlertCircle, CheckCircle2, FileText, Database } from "lucide-react"
 import { 
   previewMemberMigration, 
@@ -14,57 +14,88 @@ export default function MigrationsPage() {
   const [file, setFile] = useState<File | null>(null)
   const [csvText, setCsvText] = useState("")
   const [preview, setPreview] = useState<any>(null)
-  const [isPending, startTransition] = useTransition()
+  const [isPending, setIsPending] = useState(false)
+  const [error, setError] = useState("")
   const [result, setResult] = useState<any>(null)
 
-  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0]
-    if (!f) return
-    setFile(f)
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selected = e.target.files?.[0]
+    e.target.value = ""
+    if (!selected) return
+    setFile(null)
+    setCsvText("")
+    setError("")
     setPreview(null)
     setResult(null)
-
-    const reader = new FileReader()
-    reader.onload = (event) => {
-      const text = event.target?.result as string
-      setCsvText(text)
+    if (selected.size > 750 * 1024) {
+      setError("Choose a CSV of 750 KB or less. Split larger files into smaller files with the same header.")
+      return
     }
-    reader.readAsText(f)
+
+    setIsPending(true)
+    try {
+      setCsvText(await selected.text())
+      setFile(selected)
+    } catch {
+      setError("Could not read the CSV. Save it as a UTF-8 CSV and select it again.")
+    } finally {
+      setIsPending(false)
+    }
   }
 
-  const handlePreview = () => {
-    if (!csvText) return
-    startTransition(async () => {
-      try {
-        if (activeTab === "MEMBERS") {
-          const res = await previewMemberMigration(csvText)
-          setPreview(res)
-        } else {
-          const res = await previewLoanMigration(csvText)
-          setPreview(res)
-        }
-      } catch (err: any) {
-        alert("Error previewing: " + err.message)
+  const handlePreview = async () => {
+    if (!csvText || isPending) return
+    setError("")
+    setIsPending(true)
+    try {
+      if (activeTab === "MEMBERS") {
+        const res = await previewMemberMigration(csvText)
+        if (res.error) setError(res.error)
+        else setPreview(res)
+      } else {
+        setPreview(await previewLoanMigration(csvText))
       }
-    })
+    } catch {
+      setError("Could not preview this file. Check the column names and your administrator access, then try again.")
+    } finally {
+      setIsPending(false)
+    }
   }
 
-  const handleExecute = () => {
-    if (!preview || preview.valid === 0) return
-    startTransition(async () => {
-      try {
-        const validRows = preview.rows.filter((r: any) => r.valid).map((r: any) => r.data)
-        if (activeTab === "MEMBERS") {
-          const res = await executeMemberMigration(validRows)
-          setResult(res)
-        } else {
-          const res = await executeLoanMigration(validRows)
-          setResult(res)
+  const handleExecute = async () => {
+    if (!preview?.valid || isPending) return
+    setError("")
+    setIsPending(true)
+    try {
+      const validRows = preview.rows.filter((row: { valid: boolean }) => row.valid)
+      if (activeTab === "MEMBERS") {
+        const selectedLines = validRows.map((row: { rowNumber: number }) => row.rowNumber)
+        if (new TextEncoder().encode(JSON.stringify([csvText, selectedLines])).length > 950 * 1024) {
+          setError("This import request is too large. Split the CSV into smaller files with the same header.")
+          return
         }
-      } catch (err: any) {
-        alert("Execution failed: " + err.message)
+        const res = await executeMemberMigration(csvText, selectedLines)
+        if (res.error) {
+          setError(res.error)
+          setPreview(null)
+        } else {
+          setResult(res)
+          setPreview(null)
+          setFile(null)
+          setCsvText("")
+        }
+      } else {
+        setResult(await executeLoanMigration(validRows.map((row: { data: unknown }) => row.data)))
+        setPreview(null)
+        setFile(null)
+        setCsvText("")
       }
-    })
+    } catch {
+      setError("Could not confirm the import. Check existing records before trying again.")
+      setPreview(null)
+    } finally {
+      setIsPending(false)
+    }
   }
 
   return (
@@ -81,13 +112,15 @@ export default function MigrationsPage() {
 
       <div className="flex gap-4 border-b border-[#ececec] pb-4">
         <button 
-          onClick={() => { setActiveTab("MEMBERS"); setFile(null); setPreview(null); setResult(null); setCsvText("") }}
+          disabled={isPending}
+          onClick={() => { setActiveTab("MEMBERS"); setFile(null); setPreview(null); setResult(null); setCsvText(""); setError("") }}
           className={`px-4 py-2 rounded-xl text-[15px] font-medium transition-colors ${activeTab === "MEMBERS" ? "bg-navy-900 text-white" : "text-slate-500 hover:bg-slate-50"}`}
         >
           1. Import Members
         </button>
         <button 
-          onClick={() => { setActiveTab("LOANS"); setFile(null); setPreview(null); setResult(null); setCsvText("") }}
+          disabled={isPending}
+          onClick={() => { setActiveTab("LOANS"); setFile(null); setPreview(null); setResult(null); setCsvText(""); setError("") }}
           className={`px-4 py-2 rounded-xl text-[15px] font-medium transition-colors ${activeTab === "LOANS" ? "bg-navy-900 text-white" : "text-slate-500 hover:bg-slate-50"}`}
         >
           2. Import Active Loans
@@ -100,15 +133,17 @@ export default function MigrationsPage() {
           <h3 className="text-[16px] font-medium text-navy-900 mb-2">Upload {activeTab === "MEMBERS" ? "Members" : "Loans"} CSV</h3>
           <p className="text-[14px] text-slate-500 mb-6 text-center">
             {activeTab === "MEMBERS" 
-              ? "Expected columns: name, nic, contact, centreCode, address"
+              ? "Required columns: name, nic, centreCode. Optional: contact, address, branchCode."
               : "Expected columns: memberNic, productName, loanAmount, outstanding, weeksRemaining, grantedDate"}
           </p>
           <label className="bg-navy-900 text-white px-6 py-3 rounded-xl text-[15px] font-medium cursor-pointer hover:bg-navy-900/90 transition-colors">
             Select CSV File
-            <input type="file" accept=".csv" className="hidden" onChange={handleFile} />
+            <input type="file" accept=".csv" className="hidden" disabled={isPending} onChange={handleFile} />
           </label>
           {file && <p className="mt-4 text-[14px] font-medium text-navy-900">Selected: {file.name}</p>}
         </div>
+
+        {error && <p role="alert" className="mt-4 text-destructive">{error}</p>}
 
         {csvText && !preview && !result && (
           <div className="mt-6 flex justify-end">
@@ -167,7 +202,7 @@ export default function MigrationsPage() {
         )}
 
         {result && (
-          <div className="mt-8 p-6 bg-[#e6f4ea] border border-[#c3e6cb] rounded-xl flex flex-col items-center justify-center text-center">
+          <div role="status" className="mt-8 p-6 bg-[#e6f4ea] border border-[#c3e6cb] rounded-xl flex flex-col items-center justify-center text-center">
             <CheckCircle2 className="w-12 h-12 text-[#137333] mb-4" />
             <h3 className="text-[20px] font-medium text-[#137333] mb-2">Import Successful!</h3>
             <p className="text-[15px] text-[#137333]">
@@ -179,7 +214,7 @@ export default function MigrationsPage() {
               </p>
             )}
             <button 
-              onClick={() => { setFile(null); setPreview(null); setResult(null); setCsvText("") }}
+              onClick={() => { setFile(null); setPreview(null); setResult(null); setCsvText(""); setError("") }}
               className="mt-6 text-[#137333] font-medium hover:underline"
             >
               Start another import

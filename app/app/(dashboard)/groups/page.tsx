@@ -1,12 +1,15 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useEffect } from "react"
 import Link from "next/link"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Search, Plus, X, ChevronDown, MapPin, Edit2, Trash2 } from "lucide-react"
 
+const emptyForm = { centreId: "", groupNumber: "", name: "", meetingDay: "", meetingTime: "" }
+
 function GroupDrawer({ open, onClose, centres, onSuccess, groupToEdit }: any) {
-  const [form, setForm] = useState({ centreId: "", groupNumber: "", name: "", meetingDay: "", meetingTime: "" })
+  const [form, setForm] = useState(emptyForm)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
 
@@ -21,7 +24,7 @@ function GroupDrawer({ open, onClose, centres, onSuccess, groupToEdit }: any) {
           meetingTime: groupToEdit.meetingTime || ""
         })
       } else {
-        setForm({ centreId: "", groupNumber: "", name: "", meetingDay: "", meetingTime: "" })
+        setForm(emptyForm)
       }
       setError("")
     }
@@ -40,7 +43,9 @@ function GroupDrawer({ open, onClose, centres, onSuccess, groupToEdit }: any) {
         body: JSON.stringify(form),
       })
       if (!res.ok) { const d = await res.json(); throw new Error(d.error || `Failed to ${groupToEdit ? "update" : "create"} group`) }
-      onSuccess(); onClose()
+      setForm(emptyForm)
+      onSuccess()
+      onClose()
     } catch (err: any) { setError(err.message) }
     finally { setSubmitting(false) }
   }
@@ -146,7 +151,7 @@ export default function GroupsPage() {
         }
         queryClient.invalidateQueries({ queryKey: ['groups'] })
       } catch (error: any) {
-        alert(error.message)
+        notify(error.message)
       }
     }
   }

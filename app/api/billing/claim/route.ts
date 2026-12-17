@@ -1,16 +1,21 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/auth"
+import { getCurrentOrganizationUser } from "@/lib/current-organization-user"
+import { canManageOrganization } from "@/lib/organization-roles"
 import prisma from "@/lib/prisma"
 export async function POST(req: Request) {
   try {
-    const session = await auth()
-    const organizationId = (session?.user as any)?.organizationId
+    const user = await getCurrentOrganizationUser()
+    const organizationId = user?.organizationId
 
-    if (!session || !organizationId) {
+    if (!user || !organizationId) {
       return NextResponse.json(
         { error: "Unauthorized. Please sign in to submit a payment claim." },
         { status: 401 }
       )
+    }
+
+    if (!user.isActive || !canManageOrganization(user.role)) {
+      return NextResponse.json({ error: "Ask an administrator to submit a payment claim." }, { status: 403 })
     }
 
     const formData = await req.formData()

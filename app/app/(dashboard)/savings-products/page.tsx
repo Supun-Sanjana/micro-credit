@@ -1,3 +1,4 @@
+import { requireOrganizationManagerPage } from "@/lib/current-organization-user"
 import { getSavingsProducts } from "@/app/actions/savings"
 import SavingsProductsClient from "./SavingsProductsClient"
 
@@ -6,6 +7,7 @@ export const metadata = {
 }
 
 export default async function SavingsProductsPage() {
+  await requireOrganizationManagerPage()
   const products = await getSavingsProducts()
 
   return (

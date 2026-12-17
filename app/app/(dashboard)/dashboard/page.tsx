@@ -1,4 +1,5 @@
-import { auth } from "@/auth"
+import { getCurrentOrganizationUser } from "@/lib/current-organization-user"
+import { canManageOrganization } from "@/lib/organization-roles"
 import { getScopedDal } from "@/lib/dal"
 import prisma from "@/lib/prisma"
 import Link from "next/link"
@@ -7,9 +8,9 @@ import { FinancialChart } from "@/components/financial-chart"
 import { getFinancialFlowData } from "@/lib/financial-flow"
 
 export default async function DashboardPage() {
-  const session = await auth()
+  const user = await getCurrentOrganizationUser()
   
-  if (session?.user?.role === "FIELD_OFFICER") {
+  if (user?.role === "FIELD_OFFICER") {
     const dal = await getScopedDal()
     const officerId = dal.userId
     
@@ -106,7 +107,7 @@ export default async function DashboardPage() {
   }
 
   // Admin View (Default)
-  const orgId = session?.user?.organizationId;
+  const orgId = user?.organizationId;
   if (!orgId) return <div>Invalid Session</div>;
 
   const today = new Date();
@@ -134,6 +135,8 @@ export default async function DashboardPage() {
     getFinancialFlowData(orgId)
   ]);
 
+  const setup = canManageOrganization(user.role) ? await getSetupSteps(orgId, membersCount) : []
+  const nextStep = setup.find(step => !step.ready)
   const activeCapital = activeLoans.reduce((sum, loan) => sum + Number(loan.outstanding), 0);
   const todayCollections = todaysRepayments.reduce((sum, r) => sum + Number(r.amount), 0);
   const totalSavings = savingsAccounts.reduce((sum, acc) => sum + Number(acc.balance), 0);
@@ -148,6 +151,23 @@ export default async function DashboardPage() {
           Track lending metrics, savings pool, and overall portfolio health.
         </p>
       </div>
+
+      {nextStep && (
+        <section aria-labelledby="setup-title" className="rounded-2xl border bg-card p-5 sm:p-6">
+          <h2 id="setup-title" className="text-lg font-semibold text-card-foreground">Set up your organization</h2>
+          <p className="mt-1 text-sm text-muted-foreground">{setup.filter(step => step.ready).length} of {setup.length} complete</p>
+          <ol className="mt-4 grid gap-2 sm:grid-cols-2">
+            {setup.map(step => (
+              <li key={step.href}>
+                <Link href={step.href} className="flex justify-between items-center gap-2 rounded-lg border p-3 text-sm hover:bg-accent">
+                  <span>{step.title}</span>
+                  <span className="text-muted-foreground">{step.ready ? "Done" : step === nextStep ? "Next" : "To do"}</span>
+                </Link>
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
 
       {/* Top Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
@@ -253,4 +273,19 @@ function StatCard({ title, value, delta }: { title: string, value: string, delta
       <span className="text-[12px] sm:text-[13px] font-medium text-[#137333] mt-1 sm:mt-2 flex items-center">{delta}</span>
     </div>
   )
+}
+async function getSetupSteps(organizationId: string, memberCount: number) {
+  const [branch, centre, loanProduct, savingsProduct] = await Promise.all([
+    prisma.branch.findFirst({ where: { organizationId }, select: { id: true } }),
+    prisma.centre.findFirst({ where: { branch: { organizationId } }, select: { id: true } }),
+    prisma.loanProduct.findFirst({ where: { organizationId, isActive: true }, select: { id: true } }),
+    prisma.savingsProduct.findFirst({ where: { organizationId, isActive: true }, select: { id: true } }),
+  ])
+  return [
+    { title: "Create a branch", href: "/app/branches", ready: !!branch },
+    { title: "Create a centre", href: "/app/centres", ready: !!centre },
+    { title: "Register a member", href: "/app/members", ready: memberCount > 0 },
+    { title: "Configure a loan product", href: "/app/loan-products", ready: !!loanProduct },
+    { title: "Configure a savings product", href: "/app/savings-products", ready: !!savingsProduct },
+  ]
 }

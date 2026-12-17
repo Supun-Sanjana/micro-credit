@@ -27,7 +27,7 @@ export async function authenticate(
         case "CredentialsSignin":
           return "Invalid credentials."
         default:
-          return "Something went wrong."
+          return "Could not sign in. Try again, or contact your administrator if the error persists."
       }
     }
     throw error

@@ -1,13 +1,16 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useEffect } from "react"
 import Link from "next/link"
 import { Centre, Branch } from "@/lib/types"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { Search, Plus, X, ChevronDown, MapPin, Building2, UserCircle2, Edit2, Trash2 } from "lucide-react"
 
+const emptyForm = { branchId: "", officerId: "", centreNumber: 1, centreCode: "", name: "", isMicro: false }
+
 function CentreDrawer({ open, onClose, branches, officers, onSuccess, editItem }: any) {
-  const [form, setForm] = useState({ branchId: "", officerId: "", centreNumber: 1, centreCode: "", name: "", isMicro: false })
+  const [form, setForm] = useState(emptyForm)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
 
@@ -23,7 +26,7 @@ function CentreDrawer({ open, onClose, branches, officers, onSuccess, editItem }
           isMicro: editItem.isMicro || false
         })
       } else {
-        setForm({ branchId: "", officerId: "", centreNumber: 1, centreCode: "", name: "", isMicro: false })
+        setForm(emptyForm)
       }
       setError("")
     }
@@ -42,7 +45,9 @@ function CentreDrawer({ open, onClose, branches, officers, onSuccess, editItem }
         body: JSON.stringify({ ...form, officerId: form.officerId || undefined }),
       })
       if (!res.ok) { const d = await res.json(); throw new Error(d.error || `Failed to ${editItem ? "update" : "create"} centre`) }
-      onSuccess(); onClose()
+      setForm(emptyForm)
+      onSuccess()
+      onClose()
     } catch (err: any) { setError(err.message) }
     finally { setSubmitting(false) }
   }
@@ -180,7 +185,7 @@ export default function CentresPage() {
       setDeleteDialog({ open: false, centre: null })
     } catch (err) {
       console.error("An error occurred during fetch")
-      alert("Failed to delete centre")
+      notify("Could not delete this centre. Check whether it still has members or groups.")
     } finally {
       setDeleting(false)
     }

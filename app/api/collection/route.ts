@@ -5,7 +5,8 @@ import { Prisma } from "@prisma/client"
 import { addDays, subDays } from "date-fns"
 import { allocatePayment, balancesFromLoan } from "@/lib/payment-allocation"
 import { logAudit } from "@/lib/audit"
-import { postJournalEntry, getAccountByCode } from "@/lib/accounting"
+import { postJournalEntry } from "@/lib/accounting"
+import { getSavingsLedgerAccounts } from "@/lib/savings-ledger"
 import {
   assertMatchingPaymentFingerprint,
   normalizePaymentIdempotencyPayload,
@@ -306,8 +307,7 @@ export async function POST(request: Request) {
            })
            
            // Accounting
-           const cashAcc = await getAccountByCode(dal.organizationId, '1000', tx)
-           const compSavAcc = await getAccountByCode(dal.organizationId, '2000', tx)
+           const { offsetLedger: cashAcc, savingsLedger: compSavAcc } = await getSavingsLedgerAccounts(tx, dal.organizationId, "2000")
            await postJournalEntry({
               organizationId: dal.organizationId,
               branchId: undefined, // we'll rely on dal scope if needed, or skip branchId for savings for now
@@ -345,8 +345,7 @@ export async function POST(request: Request) {
            })
            
            // Accounting
-           const cashAcc = await getAccountByCode(dal.organizationId, '1000', tx)
-           const volSavAcc = await getAccountByCode(dal.organizationId, '2010', tx)
+           const { offsetLedger: cashAcc, savingsLedger: volSavAcc } = await getSavingsLedgerAccounts(tx, dal.organizationId, "2010")
            await postJournalEntry({
               organizationId: dal.organizationId,
               branchId: undefined, 

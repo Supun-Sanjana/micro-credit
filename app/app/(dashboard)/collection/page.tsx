@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useEffect } from "react"
 import { format } from "date-fns"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
@@ -178,12 +179,12 @@ export default function CollectionPage() {
         throw new Error("Save failed")
       }
 
-      alert("Saved successfully!")
+      notify("Collection saved.", "success")
       queryClient.invalidateQueries({ queryKey: ["collection"] })
       refetchDueList()
     } catch (error) {
       console.error("An error occurred during fetch")
-      alert("Failed to save")
+      notify("Could not confirm the collection. Check recent payments before retrying.")
     } finally {
       setIsSaving(false)
     }

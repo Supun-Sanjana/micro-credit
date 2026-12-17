@@ -1,22 +1,24 @@
 "use server"
 
-import { auth } from "@/auth"
+import { getCurrentOrganizationUser } from "@/lib/current-organization-user"
 import prisma from "@/lib/prisma"
 import { revalidatePath } from "next/cache"
-import { SavingsType, SavingsTransactionType } from "@prisma/client"
+import { Prisma, SavingsType, SavingsTransactionType } from "@prisma/client"
 import { postJournalEntry } from "@/lib/accounting"
+import { getSavingsLedgerAccounts, SavingsLedgerConfigurationError } from "@/lib/savings-ledger"
+import { canManageOrganization, canManageSavingsAccounts } from "@/lib/organization-roles"
 import { ensureActiveSubscription } from "@/lib/subscription"
 
 async function getSession() {
-  const session = await auth()
-  if (!session?.user?.organizationId) throw new Error("Unauthorized")
-  await ensureActiveSubscription(session.user.organizationId)
-  return session
+  const user = await getCurrentOrganizationUser()
+  if (!user?.organizationId || !user.isActive) throw new Error("You need an active organization account.")
+  await ensureActiveSubscription(user.organizationId)
+  return { user, organizationId: user.organizationId }
 }
 
 export async function getSavingsProducts() {
   const session = await getSession()
-  const orgId = session.user.organizationId!
+  const orgId = session.organizationId
   const products = await prisma.savingsProduct.findMany({
     where: { organizationId: orgId },
     orderBy: { createdAt: "desc" },
@@ -30,10 +32,10 @@ export async function createSavingsProduct(data: {
   type: SavingsType
   interestRate: number
   minimumBalance: number
+  isActive?: boolean
 }) {
   const session = await getSession()
-  const role = session.user.role as string
-  if (role !== "SYSTEM_ADMIN" && role !== "HEAD_OFFICE") throw new Error("Forbidden: requires admin or head office")
+  if (!canManageOrganization(session.user.role)) return { error: "Ask an administrator to manage savings products." }
   // @ts-ignore
   return _createSavingsProduct(data)
 }
@@ -43,9 +45,10 @@ async function _createSavingsProduct(data: {
   type: SavingsType
   interestRate: number
   minimumBalance: number
+  isActive?: boolean
 }) {
   const session = await getSession()
-  const orgId = session.user.organizationId!
+  const orgId = session.organizationId
 
   const existing = await prisma.savingsProduct.findFirst({
     where: { organizationId: orgId, code: data.code },
@@ -60,6 +63,7 @@ async function _createSavingsProduct(data: {
       type: data.type,
       interestRate: data.interestRate,
       minimumBalance: data.minimumBalance,
+      isActive: data.isActive,
     },
   })
 
@@ -68,15 +72,21 @@ async function _createSavingsProduct(data: {
   })
 
   revalidatePath("/app/savings-products")
-  return { success: true, product }
+  return { success: true, product: { ...product, interestRate: product.interestRate.toString(), minimumBalance: product.minimumBalance.toString() } }
 }
 
 export async function getMemberSavingsAccounts(memberId: string) {
   const session = await getSession()
-  const orgId = session.user.organizationId!
+  const orgId = session.organizationId
 
   const accounts = await prisma.savingsAccount.findMany({
-    where: { memberId, organizationId: orgId },
+    where: {
+      memberId,
+      organizationId: orgId,
+      ...(["FIELD_OFFICER", "BRANCH_MANAGER"].includes(session.user.role)
+        ? { member: { centre: { branchId: session.user.branchId ?? "" } } }
+        : {}),
+    },
     include: {
       product: true,
       transactions: {
@@ -102,21 +112,26 @@ export async function openSavingsAccount(data: {
   accountNumber: string
 }) {
   const session = await getSession()
-  const role = session.user.role as string
-  if (role !== "SYSTEM_ADMIN" && role !== "HEAD_OFFICE" && role !== "BRANCH_MANAGER" && role !== "ADMIN") throw new Error("Forbidden: requires branch manager or higher")
-  // @ts-ignore
-  return _openSavingsAccount(data)
-}
-async function _openSavingsAccount(data: {
-  memberId: string
-  savingsProductId: string
-  accountNumber: string
-}) {
-  const session = await getSession()
-  const orgId = session.user.organizationId!
+  if (!canManageSavingsAccounts(session.user.role)) return { error: "Ask a branch manager or administrator to open this account." }
+  const orgId = session.organizationId
+  const accountNumber = data.accountNumber.trim()
+  if (!accountNumber) return { error: "Enter an account number." }
+  const [member, product] = await Promise.all([
+    prisma.member.findFirst({
+      where: { id: data.memberId, organizationId: orgId, ...(session.user.role === "BRANCH_MANAGER"
+        ? { centre: { branchId: session.user.branchId ?? "" } }
+        : {}) },
+      select: { id: true },
+    }),
+    prisma.savingsProduct.findFirst({
+      where: { id: data.savingsProductId, organizationId: orgId, isActive: true },
+      select: { id: true },
+    }),
+  ])
+  if (!member || !product) return { error: "Choose a member and an active savings product you can access." }
 
   const existing = await prisma.savingsAccount.findFirst({
-    where: { organizationId: orgId, accountNumber: data.accountNumber },
+    where: { organizationId: orgId, accountNumber },
   })
   if (existing) return { error: `Account number ${data.accountNumber} already exists` }
 
@@ -125,7 +140,7 @@ async function _openSavingsAccount(data: {
       organizationId: orgId,
       memberId: data.memberId,
       savingsProductId: data.savingsProductId,
-      accountNumber: data.accountNumber,
+      accountNumber,
     },
   })
 
@@ -142,109 +157,111 @@ export async function postSavingsTransaction(data: {
   type: SavingsTransactionType
   amount: number
   notes?: string
+  reference?: string
 }) {
   const session = await getSession()
-  const role = session.user.role as string
-  if (role !== "SYSTEM_ADMIN" && role !== "HEAD_OFFICE" && role !== "BRANCH_MANAGER" && role !== "ADMIN") throw new Error("Forbidden: requires branch manager or higher")
-  // @ts-ignore
-  return _postSavingsTransaction(data)
-}
-async function _postSavingsTransaction(data: {
-  accountId: string
-  type: SavingsTransactionType
-  amount: number
-  notes?: string
-}) {
-  const session = await getSession()
-  const orgId = session.user.organizationId!
+  if (!canManageSavingsAccounts(session.user.role)) {
+    return { error: "Ask a branch manager or administrator to post this transaction." }
+  }
+  const orgId = session.organizationId
+  const branchId = session.user.role === "BRANCH_MANAGER" ? session.user.branchId : undefined
+  if (session.user.role === "BRANCH_MANAGER" && !branchId) {
+    return { error: "Your account needs a branch assignment before you can post savings transactions." }
+  }
 
-  if (data.amount <= 0) {
-    return { error: "Amount must be positive" }
+  if (!Object.values(SavingsTransactionType).includes(data.type)) {
+    return { error: "Choose a valid savings transaction type." }
+  }
+  if (!Number.isFinite(data.amount) || data.amount <= 0 || data.amount >= 1e12) {
+    return { error: "Enter a positive amount below LKR 1 trillion." }
+  }
+  const amount = new Prisma.Decimal(data.amount)
+  if (amount.decimalPlaces() > 2) return { error: "Enter an amount with up to two decimal places." }
+  if (data.reference && !/^[\da-f-]{36}$/i.test(data.reference)) {
+    return { error: "Reload savings and try submitting the transaction again." }
   }
 
   try {
-    const transaction = await prisma.$transaction(async (tx) => {
-      // 1. Lock the account
-      await tx.$executeRaw`SELECT id FROM "SavingsAccount" WHERE id = ${data.accountId} FOR UPDATE`
-      
-      const account = await tx.savingsAccount.findFirst({
+    const result = await prisma.$transaction(async (tx) => {
+      const eligible = await tx.savingsAccount.findFirst({
+        where: { id: data.accountId, organizationId: orgId, member: { organizationId: orgId, ...(branchId ? { centre: { branchId } } : {}) } },
+        select: { id: true },
+      })
+      if (!eligible) return { error: "Savings account was not found in your area of access." }
+
+      await tx.$queryRaw`SELECT id FROM "SavingsAccount"
+        WHERE id = ${data.accountId} AND "organizationId" = ${orgId} FOR UPDATE`
+      const account = await tx.savingsAccount.findUnique({
         where: { id: data.accountId, organizationId: orgId },
-        include: { 
-          member: { include: { centre: true } },
-          product: true
-        },
+        include: { member: { include: { centre: true } }, product: true },
       })
-      
-      if (!account) throw new Error("Account not found")
+      if (!account) return { error: "Savings account was not found." }
 
-      // 2. Do the math
-      const currentBalance = Number(account.balance)
-      const newBalance = data.type === "DEPOSIT" || data.type === "INTEREST_POSTING"
-        ? currentBalance + data.amount
-        : currentBalance - data.amount
-
-      if (data.type === "WITHDRAWAL" && newBalance < 0) {
-        throw new Error("Insufficient funds")
+      if (data.reference) {
+        const existing = await tx.savingsTransaction.findUnique({
+          where: { organizationId_reference: { organizationId: orgId, reference: data.reference } },
+        })
+        if (existing) {
+          if (existing.savingsAccountId !== account.id || existing.type !== data.type || !existing.amount.eq(amount) ||
+              (existing.notes ?? "") !== (data.notes ?? "")) {
+            return { error: "This transaction reference was already used. Reload savings before posting again." }
+          }
+          return { trx: existing, memberId: account.memberId }
+        }
       }
 
-      // 3. Get accounting codes
-      const cashAccount = await tx.chartOfAccount.findUnique({
-        where: { organizationId_code: { organizationId: orgId, code: "1000" } }
-      })
+      if (account.status !== "ACTIVE") return { error: "Only active savings accounts accept transactions." }
+      const increasesBalance = data.type === "DEPOSIT" || data.type === "INTEREST_POSTING"
+      const newBalance = increasesBalance ? account.balance.add(amount) : account.balance.sub(amount)
+      if (newBalance.isNegative()) return { error: "The balance is too low for this transaction." }
+      if (data.type === "WITHDRAWAL" && newBalance.lt(account.product.minimumBalance)) {
+        return { error: "This withdrawal would go below the product's minimum balance." }
+      }
+      if (newBalance.gte(1e12)) return { error: "The resulting balance exceeds the account limit." }
+
       const savingsCode = account.product.type === "COMPULSORY" ? "2000" : "2010"
-      const savingsAccount = await tx.chartOfAccount.findUnique({
-        where: { organizationId_code: { organizationId: orgId, code: savingsCode } }
-      })
+      const offsetCode = data.type === "INTEREST_POSTING" ? "5200" : data.type === "FEE_DEDUCTION" ? "4030" : "1000"
+      const { savingsLedger, offsetLedger } = await getSavingsLedgerAccounts(tx, orgId, savingsCode, offsetCode)
 
-      if (!cashAccount || !savingsAccount) {
-        throw new Error(`Missing accounting codes (1000 or ${savingsCode})`)
-      }
-
-      // 4. Update the account
-      await tx.savingsAccount.update({
-        where: { id: data.accountId },
-        data: { balance: newBalance },
-      })
-
-      // 5. Create transaction record
       const trx = await tx.savingsTransaction.create({
         data: {
           organizationId: orgId,
-          savingsAccountId: data.accountId,
+          savingsAccountId: account.id,
           type: data.type,
-          amount: data.amount,
+          amount,
           date: new Date(),
           notes: data.notes,
+          reference: data.reference,
         },
       })
-
-      // 6. Post Journal
-      const isDeposit = data.type === "DEPOSIT" || data.type === "INTEREST_POSTING"
-      const debitAccount = isDeposit ? cashAccount.id : savingsAccount.id
-      const creditAccount = isDeposit ? savingsAccount.id : cashAccount.id
-      
+      await tx.savingsAccount.update({ where: { id: account.id }, data: { balance: newBalance } })
       await postJournalEntry({
         organizationId: orgId,
         branchId: account.member.centre.branchId,
-        entryDate: new Date(),
-        reference: `SAVINGS-${trx.id.substring(0, 8)}`,
-        description: `Savings ${data.type} - Account ${account.accountNumber}`,
-        sourceType: 'SavingsTransaction',
+        entryDate: trx.date,
+        reference: "SAVINGS-" + trx.id,
+        description: "Savings " + data.type + " for account " + account.accountNumber,
+        sourceType: "SavingsTransaction",
         sourceId: trx.id,
         tx,
         lines: [
-          { accountId: debitAccount, debit: data.amount, credit: 0 },
-          { accountId: creditAccount, debit: 0, credit: data.amount }
-        ]
+          { accountId: increasesBalance ? offsetLedger.id : savingsLedger.id, debit: amount, credit: 0 },
+          { accountId: increasesBalance ? savingsLedger.id : offsetLedger.id, debit: 0, credit: amount },
+        ],
       })
-      
+
       return { trx, memberId: account.memberId }
     })
 
-    revalidatePath(`/app/members/${transaction.memberId}`)
-    return { success: true, transaction: transaction.trx }
-  } catch (error: any) {
-    return { error: error.message || "Transaction failed" }
+    if (!result.trx) return { error: result.error }
+    revalidatePath("/app/members/" + result.memberId)
+    revalidatePath("/app/accounting")
+    revalidatePath("/app/dashboard")
+    return { success: true, transaction: { ...result.trx, amount: result.trx.amount.toString() } }
+  } catch (error) {
+    if (error instanceof SavingsLedgerConfigurationError) return { error: error.message }
+    console.error("[Savings] Posting failed", error)
+    return { error: "Could not confirm this transaction. Check the account history or retry the same submission." }
   }
 }
 export async function updateSavingsProduct(id: string, data: {
@@ -256,8 +273,7 @@ export async function updateSavingsProduct(id: string, data: {
   isActive: boolean
 }) {
   const session = await getSession()
-  const role = session.user.role as string
-  if (role !== "SYSTEM_ADMIN" && role !== "HEAD_OFFICE") throw new Error("Forbidden: requires admin or head office")
+  if (!canManageOrganization(session.user.role)) return { error: "Ask an administrator to manage savings products." }
   // @ts-ignore
   return _updateSavingsProduct(id, data)
 }
@@ -271,12 +287,12 @@ async function _updateSavingsProduct(id: string, data: {
   isActive: boolean
 }) {
   const session = await getSession()
-  const orgId = session.user.organizationId!
+  const orgId = session.organizationId
 
   const existingCode = await prisma.savingsProduct.findFirst({
     where: { organizationId: orgId, code: data.code, id: { not: id } },
   })
-  if (existingCode) return { error: "Savings product with code  already exists" }
+  if (existingCode) return { error: "Savings product code " + data.code + " is already in use." }
 
   const product = await prisma.savingsProduct.update({
     where: { id, organizationId: orgId },
@@ -295,27 +311,26 @@ async function _updateSavingsProduct(id: string, data: {
   })
 
   revalidatePath("/app/savings-products")
-  return { success: true, product }
+  return { success: true, product: { ...product, interestRate: product.interestRate.toString(), minimumBalance: product.minimumBalance.toString() } }
 }
 
 export async function deleteSavingsProduct(id: string) {
   const session = await getSession()
-  const role = session.user.role as string
-  if (role !== "SYSTEM_ADMIN" && role !== "HEAD_OFFICE") throw new Error("Forbidden: requires admin or head office")
+  if (!canManageOrganization(session.user.role)) return { error: "Ask an administrator to manage savings products." }
   // @ts-ignore
   return _deleteSavingsProduct(id)
 }
 
 async function _deleteSavingsProduct(id: string) {
   const session = await getSession()
-  const orgId = session.user.organizationId!
+  const orgId = session.organizationId
 
   // check if any accounts are using it
   const accounts = await prisma.savingsAccount.count({
     where: { savingsProductId: id }
   })
   if (accounts > 0) {
-    return { error: "Cannot delete product.  accounts are currently using it." }
+    return { error: "This product has savings accounts. Deactivate it to prevent new accounts." }
   }
 
   await prisma.savingsProduct.delete({

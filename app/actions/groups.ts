@@ -127,24 +127,38 @@ export async function addGroupMember(groupId: string, memberId: string, role: Gr
   const group = await prisma.group.findFirst({ where: { id: groupId, organizationId: orgId } })
   if (!group) return { error: "Group not found" }
 
-  const member = await prisma.member.findFirst({ where: { id: memberId, organizationId: orgId } })
-  if (!member) return { error: "Member not found" }
+  const member = await prisma.member.findFirst({ where: { id: memberId, organizationId: orgId, centreId: group.centreId } })
+  if (!member) return { error: "Choose a member from this group's centre." }
+  try {
+    const result = await prisma.$transaction(async tx => {
+      const existing = await tx.groupMembership.findUnique({ where: { groupId_memberId: { groupId, memberId } } })
+      if (existing?.status === "ACTIVE") return { error: "Member is already in this group." }
 
-  const existing = await prisma.groupMembership.findFirst({
-    where: { groupId, memberId, status: "ACTIVE" },
-  })
-  if (existing) return { error: "Member is already in this group" }
+      const membership = existing
+        ? await tx.groupMembership.update({
+            where: { id: existing.id, status: existing.status },
+            data: { role, status: "ACTIVE", joinedAt: new Date(), leftAt: null },
+          })
+        : await tx.groupMembership.create({ data: { groupId, memberId, role, status: "ACTIVE" } })
 
-  const membership = await prisma.groupMembership.create({
-    data: { groupId, memberId, role, status: "ACTIVE" },
-  })
+      await tx.auditLog.create({
+        data: { organizationId: orgId, userId: session.user.id, action: existing ? "UPDATE" : "CREATE", entityType: "GroupMembership", entityId: membership.id, after: JSON.stringify({ groupId, memberId, role }) },
+      })
+      return { success: true }
+    })
+    if (result.success) refreshMembershipViews(groupId, memberId)
+    return result
+  } catch (error) {
+    console.error("[Groups] Could not add member", error)
+    return { error: "Could not add this member. Reload the group to check its current membership." }
+  }
+}
 
-  await prisma.auditLog.create({
-    data: { organizationId: orgId, userId: session.user.id, action: "CREATE", entityType: "GroupMembership", entityId: membership.id, after: JSON.stringify({ groupId, memberId, role }) },
-  })
-
-  revalidatePath(`/app/groups/${groupId}`)
-  return { success: true }
+function refreshMembershipViews(groupId: string, memberId: string) {
+  revalidatePath("/app/groups")
+  revalidatePath("/app/groups/" + groupId)
+  revalidatePath("/app/members")
+  revalidatePath("/app/members/" + memberId)
 }
 
 export async function removeGroupMember(membershipId: string) {

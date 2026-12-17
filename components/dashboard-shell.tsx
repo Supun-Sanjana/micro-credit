@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import { signOut } from "next-auth/react"
 import { cn } from "@/lib/utils"
+import { canManageOrganization, organizationRoleLabels } from "@/lib/organization-roles"
 import { NotificationBell } from "@/components/notifications/notification-bell"
 import { ThemeToggle } from "@/components/theme-toggle"
 import { TopLoadingBar } from "@/components/top-loading-bar"
@@ -36,7 +37,7 @@ export function DashboardShell({ children, user, orgName, isRestricted }: Dashbo
   const isFieldOfficer = role === "FIELD_OFFICER" || role === "USER"
 
   const canViewFinance = isSystemAdmin || isHeadOffice || isAccountant || isBranchManager
-  const canViewSettings = isSystemAdmin || isHeadOffice
+  const canViewSettings = canManageOrganization(role)
   
   const profileRef = useRef<HTMLDivElement>(null)
 
@@ -231,7 +232,7 @@ export function DashboardShell({ children, user, orgName, isRestricted }: Dashbo
               </div>
               <div className="hidden sm:flex flex-col items-start">
                 <span className="text-[14px] font-medium leading-none text-navy-900 dark:text-slate-100">{user?.name || "User"}</span>
-                <span className="text-[12px] text-slate-500 dark:text-slate-400 mt-1 leading-none">{user?.role === "ADMIN" ? "Admin" : "Officer"}</span>
+                <span className="text-[12px] text-slate-500 dark:text-slate-400 mt-1 leading-none">{organizationRoleLabels[role] ?? "Staff"}</span>
               </div>
               <ChevronDown className="w-4 h-4 text-slate-400 dark:text-slate-500 ml-1" />
             </button>

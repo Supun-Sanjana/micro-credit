@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useRef, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { 
@@ -554,7 +555,7 @@ export function TeamManagement({
       }
       router.refresh()
     } catch (err: any) {
-      window.alert(err.message)
+      notify(err.message)
     } finally {
       setTogglingId(null)
     }
@@ -572,7 +573,7 @@ export function TeamManagement({
       setUserToDelete(null)
       router.refresh()
     } catch (err: any) {
-      window.alert(err.message)
+      notify(err.message)
     } finally {
       setIsDeleting(false)
     }

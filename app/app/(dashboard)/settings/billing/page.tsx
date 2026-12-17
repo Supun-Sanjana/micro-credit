@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { auth } from "@/auth"
+import { requireOrganizationManagerPage } from "@/lib/current-organization-user"
 import prisma from "@/lib/prisma"
 import { BillingPlansManager } from "./billing-plans-manager"
 import { ShieldCheck, HardDrive, Users, Building2, Calendar, CreditCard, Clock } from "lucide-react"
@@ -8,13 +8,8 @@ import { EXPORT_ENTITY_LABELS } from "@/lib/org-export"
 import { TRIAL_PURGE_GRACE_DAYS } from "@/lib/org-purge"
 
 export default async function BillingSettingsPage() {
-  const session = await auth()
-  const organizationId = (session?.user as any)?.organizationId
-  const role = (session?.user as any)?.role
-
-  if (!session?.user || !organizationId) {
-    redirect("/app/login")
-  }
+  const { organizationId, role } = await requireOrganizationManagerPage()
+  if (!organizationId) redirect("/app/login")
 
   // Fetch tenant's Subscription with plan and payment claims
   let subscription = await prisma.subscription.findUnique({

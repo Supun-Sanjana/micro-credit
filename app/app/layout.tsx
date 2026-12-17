@@ -1,3 +1,4 @@
+import { OperationNotification } from "@/components/operation-notification"
 import { Metadata } from 'next'
 
 export const metadata: Metadata = {
@@ -8,5 +9,5 @@ export const metadata: Metadata = {
 }
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
-  return <>{children}</>;
+  return <>{children}<OperationNotification /></>;
 }

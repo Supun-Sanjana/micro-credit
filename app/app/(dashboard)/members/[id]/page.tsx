@@ -1,4 +1,6 @@
 import { getScopedDal } from "@/lib/dal"
+import { canManageSavingsAccounts } from "@/lib/organization-roles"
+import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -17,6 +19,10 @@ export default async function MemberDetailPage({ params }: { params: Promise<any
     where: { id: memberId },
     include: {
       centre: true,
+      groupMemberships: {
+          where: { status: "ACTIVE", group: { organizationId: dal.organizationId } },
+          select: { group: { select: { id: true, name: true, groupNumber: true } } },
+        },
       loans: true,
       guarantorFor: {
         include: {
@@ -43,9 +49,14 @@ export default async function MemberDetailPage({ params }: { params: Promise<any
           <h1 className="text-2xl font-bold tracking-tight text-gray-900">{member.name}</h1>
           <p className="text-gray-500">{member.memberNumber} • {centre?.name}</p>
         </div>
-        <Badge variant="outline" className="px-3 py-1 text-sm bg-white">
-          Group {member.groupNumber || "-"}
-        </Badge>
+        <div className="flex flex-wrap gap-2">
+          {member.groupMemberships.map(({ group }) => (
+            <Link key={group.id} href={"/app/groups/" + group.id}>
+              <Badge variant="outline">{group.name}</Badge>
+            </Link>
+          ))}
+          {!member.groupMemberships.length && <Badge variant="outline">No active group</Badge>}
+        </div>
       </div>
 
       <Tabs defaultValue="overview" className="w-full">
@@ -182,7 +193,7 @@ export default async function MemberDetailPage({ params }: { params: Promise<any
         </TabsContent>
 
         <TabsContent value="savings">
-          <MemberSavings memberId={memberId} />
+          <MemberSavings memberId={memberId} canManage={canManageSavingsAccounts(dal.role)} />
         </TabsContent>
       </Tabs>
     </div>

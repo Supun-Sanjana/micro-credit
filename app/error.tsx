@@ -13,8 +13,9 @@ export default function Error({
     <div className="flex items-center justify-center min-h-screen bg-slate-50 font-sans px-5">
       <div className="text-center max-w-md">
         <div className="w-16 h-16 rounded-full bg-red-50 flex items-center justify-center mx-auto mb-6 text-2xl">⚠️</div>
-        <h1 className="text-2xl font-semibold text-navy-900 mb-3">Something went wrong</h1>
-        <p className="text-slate-500 mb-8 leading-relaxed">An unexpected error occurred. Please try again or return to the home page.</p>
+        <h1 className="text-2xl font-semibold text-foreground mb-3">This page could not load</h1>
+        <p className="text-muted-foreground mb-8 leading-relaxed">An unexpected error occurred. Please try again or return to the home page.</p>
+        {error.digest && <p className="mb-4 text-sm text-muted-foreground">Error reference {error.digest}</p>}
         <div className="flex gap-3 justify-center">
           <button
             onClick={() => reset()}

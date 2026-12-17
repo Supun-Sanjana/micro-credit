@@ -2,11 +2,11 @@ import Link from "next/link"
 import { auth } from "@/auth"
 import prisma from "@/lib/prisma"
 
-export async function SubscriptionBanner() {
+export async function SubscriptionBanner({ canManageBilling }: { canManageBilling: boolean }) {
   const session = await auth()
   const organizationId = (session?.user as any)?.organizationId
 
-  if (!session?.user || !organizationId) {
+  if (!canManageBilling || !session?.user || !organizationId) {
     return null
   }
 

@@ -1,4 +1,5 @@
-import { csvCell, csvRow, CSV_BOM } from "../csv"
+import { csvCell, csvRow, CSV_BOM, parseCsv } from "../csv"
+import { formatMemberNumber, nextMemberSequences } from "../member-number"
 
 describe("CSV Utility", () => {
   describe("csvCell", () => {
@@ -40,6 +41,31 @@ describe("CSV Utility", () => {
       
       // Combine formula guard and quoting
       expect(csvCell('=SUM("A1,A2")')).toBe('"' + "'=SUM(\"\"A1,A2\"\")" + '"')
+    })
+  })
+
+  describe("member import", () => {
+    it("reads BOM and quoted fields and tracks the physical line of each record", () => {
+      const text = CSV_BOM + 'name,nic,address\r\n"Perera, N.",123,"A ""quoted"" address\r\nColombo"\r\n\r\nSilva,456,Galle'
+      expect(parseCsv(text)).toEqual([
+        { line: 1, cells: ["name", "nic", "address"] },
+        { line: 2, cells: ["Perera, N.", "123", 'A "quoted" address\r\nColombo'] },
+        { line: 5, cells: ["Silva", "456", "Galle"] },
+      ])
+    })
+
+    it("rejects incomplete quoted records", () => {
+      expect(() => parseCsv('name,nic\n"Perera,123')).toThrow("Unclosed quoted field on line 2")
+    })
+
+    it("continues after the highest number when an earlier number was deleted", () => {
+      const sequences = nextMemberSequences([
+        { memberNumber: "QA/001/002" },
+        { memberNumber: "QA/001/104" },
+        { memberNumber: "QA/002/001" },
+      ])
+      expect(formatMemberNumber("QA/001", sequences.get("QA/001") ?? 1)).toBe("QA/001/105")
+      expect(formatMemberNumber("QA/002", sequences.get("QA/002") ?? 1)).toBe("QA/002/002")
     })
   })
 

@@ -8,28 +8,15 @@ import { ensureActiveSubscription } from "@/lib/subscription"
  */
 export async function getScopedDal() {
   const session = await auth()
-
-  if (!session?.user?.organizationId) {
-    throw new Error("Unauthorized: No organization context found")
-  }
-
+  if (!session?.user?.organizationId) throw new Error("Unauthorized: No organization context found")
   const organizationId = session.user.organizationId
-
-  // Enforce Subscription / Trial Gate at API layer
-  await ensureActiveSubscription(organizationId)
-
-  const role = (session.user as any).role
-  const branchId = (session.user as any).branchId
-
-  // Verify the user is still active in the system
-  const currentUser = await prisma.user.findUnique({
-    where: { id: session.user.id },
-    select: { isActive: true }
+  const user = await prisma.user.findUnique({
+    where: { id: session.user.id, organizationId },
+    select: { role: true, branchId: true, isActive: true },
   })
-
-  if (currentUser?.isActive === false) {
-    throw new Error("Your account has been suspended.")
-  }
+  if (!user || !user.isActive) throw new Error("Your account has been suspended.")
+  const { role, branchId } = user
+  await ensureActiveSubscription(organizationId)
 
   const scopedPrisma = prisma.$extends(withOrgScope(
     organizationId, 

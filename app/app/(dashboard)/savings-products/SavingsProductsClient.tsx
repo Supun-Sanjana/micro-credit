@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import { useState, useEffect, useRef } from "react"
 import { createSavingsProduct, updateSavingsProduct, deleteSavingsProduct } from "@/app/actions/savings"
 import { SavingsType } from "@prisma/client"
@@ -29,6 +30,8 @@ function Field({ label, children, required }: { label: string; children: React.R
   )
 }
 
+const emptyForm = { name: "", code: "", type: "VOLUNTARY" as SavingsType, interestRate: 0, minimumBalance: 0, isActive: true }
+
 function ProductDrawer({
   open, onClose, product, onSuccess
 }: {
@@ -37,7 +40,7 @@ function ProductDrawer({
   product: Product | null
   onSuccess: () => void
 }) {
-  const [form, setForm] = useState({ name: "", code: "", type: "VOLUNTARY" as SavingsType, interestRate: 0, minimumBalance: 0, isActive: true })
+  const [form, setForm] = useState(emptyForm)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
   const nameRef = useRef<HTMLInputElement>(null)
@@ -54,7 +57,7 @@ function ProductDrawer({
           isActive: product.isActive
         })
       } else {
-        setForm({ name: "", code: "", type: "VOLUNTARY", interestRate: 0, minimumBalance: 0, isActive: true })
+        setForm(emptyForm)
       }
       setError("")
       setTimeout(() => nameRef.current?.focus(), 120)
@@ -80,6 +83,7 @@ function ProductDrawer({
         throw new Error(res.error)
       }
 
+      setForm(emptyForm)
       onSuccess()
       onClose()
     } catch (err: any) {
@@ -225,7 +229,7 @@ export default function SavingsProductsClient({ initialProducts }: { initialProd
   const handleDelete = async (id: string) => {
     if (!confirm("Are you sure you want to delete this product?")) return
     const res = await deleteSavingsProduct(id)
-    if (res.error) alert(res.error)
+    if (res.error) notify(res.error)
     else router.refresh()
   }
 

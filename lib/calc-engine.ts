@@ -1,5 +1,9 @@
 import { InterestMethod, LoanCalculationMethod, LoanProduct, Prisma, RepaymentFrequency } from "@prisma/client"
 
+type LoanTermsProduct = Pick<LoanProduct, "numberOfWeeks" | "calculationMethod" | "interestMethod" | "repaymentFrequency"> & {
+  multiplier: Prisma.Decimal | string | number
+}
+
 export interface LoanCalculation {
   loanAmount: Prisma.Decimal
   totalReceivable: Prisma.Decimal
@@ -59,7 +63,7 @@ function assertSupportedDecliningFrequency(frequency: RepaymentFrequency): void 
  * `interestMethod NONE` charges no interest.
  */
 export function decliningPeriodicRate(
-  product: Pick<LoanProduct, "multiplier" | "interestMethod" | "numberOfWeeks" | "repaymentFrequency">
+  product: Pick<LoanTermsProduct, "multiplier" | "interestMethod" | "numberOfWeeks" | "repaymentFrequency">
 ): Prisma.Decimal {
   const n = instalmentCount(product)
   assertSupportedDecliningFrequency(product.repaymentFrequency)
@@ -79,7 +83,7 @@ export function decliningPeriodicRate(
  */
 export function buildAmortizationSchedule(
   loanAmount: number | Prisma.Decimal,
-  product: LoanProduct
+  product: LoanTermsProduct
 ): AmortizationSchedule {
   const n = instalmentCount(product)
   const principal = new Prisma.Decimal(loanAmount).toDecimalPlaces(2)
@@ -145,7 +149,7 @@ export function buildAmortizationSchedule(
 
 export function calculateLoanTerms(
   loanAmount: number | Prisma.Decimal,
-  product: LoanProduct
+  product: LoanTermsProduct
 ): LoanCalculation {
   const installments = instalmentCount(product)
   const amount = new Prisma.Decimal(loanAmount)

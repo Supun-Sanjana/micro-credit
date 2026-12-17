@@ -1,3 +1,5 @@
+import prisma from "@/lib/prisma"
+import { formatMemberNumber, nextMemberSequences } from "@/lib/member-number"
 import { NextResponse } from "next/server"
 import { getScopedDal } from "@/lib/dal"
 import { checkDuplicateNIC, checkDuplicatePhone } from "@/lib/intelligence/anomaly-detector"
@@ -7,11 +9,15 @@ export async function GET(request: Request) {
     const dal = await getScopedDal()
     const { searchParams } = new URL(request.url)
     const centreId = searchParams.get("centreId")
+    const groupId = searchParams.get("groupId")
     
     const where: any = {
       centre: { branch: { organizationId: dal.organizationId } }
     }
     if (centreId) where.centreId = centreId
+    if (groupId) {
+      where.groupMemberships = { some: { groupId, status: "ACTIVE", group: { organizationId: dal.organizationId } } }
+    }
 
     const page = parseInt(searchParams.get("page") || "1")
     const limit = parseInt(searchParams.get("limit") || "10")
@@ -20,7 +26,13 @@ export async function GET(request: Request) {
     const [members, total] = await Promise.all([
       dal.prisma.member.findMany({
         where,
-        include: { centre: { include: { branch: true } } },
+        include: {
+          centre: { include: { branch: true } },
+          groupMemberships: {
+          where: { status: "ACTIVE", group: { organizationId: dal.organizationId } },
+          select: { group: { select: { id: true, name: true, groupNumber: true } } },
+        },
+        },
         orderBy: { memberNumber: 'asc' },
         skip,
         take: limit
@@ -57,37 +69,35 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid centre" }, { status: 400 })
     }
 
-    // NIC duplicate check (optional field but must be unique if provided)
-    if (json.nic) {
-      const existing = await dal.prisma.member.findFirst({
-        where: { nic: json.nic }
+    const organizationId = dal.organizationId
+    const nic = typeof json.nic === "string" ? json.nic.trim() : null
+    const member = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`
+      if (nic) {
+        const existing = await tx.member.findFirst({ where: { organizationId, nic: { equals: nic, mode: "insensitive" } } })
+        if (existing) return null
+      }
+      const existingNumbers = await tx.member.findMany({
+        where: { organizationId, memberNumber: { startsWith: centre.centreCode + "/" } },
+        select: { memberNumber: true },
       })
-      if (existing) {
-        return NextResponse.json({ error: "NIC already exists" }, { status: 400 })
-      }
-    }
-
-    // memberNumber generator logic: centreCode + "/001"
-    const countInCentre = await dal.prisma.member.count({
-      where: { centreId: json.centreId }
+      const sequence = nextMemberSequences(existingNumbers).get(centre.centreCode) ?? 1
+      return tx.member.create({
+        data: {
+          memberNumber: formatMemberNumber(centre.centreCode, sequence),
+          name: json.name,
+          nic: nic || null,
+          address: json.address,
+          contact1: json.contact1,
+          contact2: json.contact2,
+          groupNumber: json.groupNumber,
+          centreId: centre.id,
+          organizationId,
+        },
+      })
     })
-    const seq = String(countInCentre + 1).padStart(3, '0')
-    const memberNumber = `${centre.centreCode}/${seq}`
+    if (!member) return NextResponse.json({ error: "NIC already exists" }, { status: 400 })
 
-    const member = await dal.prisma.member.create({
-      data: {
-        memberNumber,
-        name: json.name,
-        nic: json.nic,
-        address: json.address,
-        contact1: json.contact1,
-        contact2: json.contact2,
-        groupNumber: json.groupNumber,
-        centreId: json.centreId,
-        organizationId: dal.organizationId
-      }
-    })
-    
     // Risk anomaly detection
     checkDuplicateNIC(member.nic, dal.organizationId, member.id)
     checkDuplicatePhone(member.contact1, dal.organizationId, member.id)

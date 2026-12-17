@@ -66,10 +66,17 @@ export async function POST(request: Request) {
     const product = await dal.prisma.loanProduct.findUnique({
       where: { id: json.loanProductId }
     })
-    if (!product) return NextResponse.json({ error: "Invalid product" }, { status: 400 })
+    if (!product?.isActive) return NextResponse.json({ error: "Select an active loan product." }, { status: 400 })
+    if ((typeof json.loanAmount !== "number" && typeof json.loanAmount !== "string") ||
+        !Number.isFinite(Number(json.loanAmount)) || Number(json.loanAmount) <= 0) {
+      return NextResponse.json({ error: "Enter a positive principal amount." }, { status: 400 })
+    }
 
     // Validate boundaries
     const amt = new Prisma.Decimal(json.loanAmount)
+    if (amt.decimalPlaces() > 2 || amt.gte("10000000000")) {
+      return NextResponse.json({ error: "Enter a principal below LKR 10 billion with up to two decimal places." }, { status: 400 })
+    }
     if (product.minimumAmount && amt.lt(product.minimumAmount)) {
       return NextResponse.json({ error: `Amount cannot be less than ${product.minimumAmount}` }, { status: 400 })
     }
@@ -87,7 +94,18 @@ export async function POST(request: Request) {
     const loanNumber = getOrdinal(existingLoansCount + 1).toUpperCase()
 
     // Handle guarantors payload
-    const guarantorsData = (json.guarantors || []).map((g: any) => ({
+    const guarantors = json.guarantors ?? []
+    if (!Array.isArray(guarantors) || guarantors.some(g => !g || typeof g !== "object" || (g.memberId && typeof g.memberId !== "string"))) {
+      return NextResponse.json({ error: "Check the guarantor details." }, { status: 400 })
+    }
+    const guarantorIds = [...new Set<string>(guarantors.map(g => g.memberId).filter(Boolean))]
+    const guarantorMembers = guarantorIds.length ? await dal.prisma.member.count({
+      where: { id: { in: guarantorIds } },
+    }) : 0
+    if (guarantorIds.includes(member.id) || guarantorMembers !== guarantorIds.length) {
+      return NextResponse.json({ error: "Select an available member other than the borrower as guarantor." }, { status: 400 })
+    }
+    const guarantorsData = guarantors.map(g => ({
       memberId: g.memberId || null,
       name: g.name,
       nic: g.nic,

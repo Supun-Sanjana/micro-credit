@@ -1,4 +1,5 @@
-import { auth } from "@/auth"
+import { getCurrentOrganizationUser } from "@/lib/current-organization-user"
+import { canManageOrganization } from "@/lib/organization-roles"
 import { redirect } from "next/navigation"
 import { headers } from "next/headers"
 import prisma from "@/lib/prisma"
@@ -12,23 +13,18 @@ export default async function DashboardLayout({
 }: {
   children: React.ReactNode
 }) {
-  const session = await auth()
-  if (!session?.user) {
+  const user = await getCurrentOrganizationUser()
+  if (!user) {
     redirect('/app/login')
   }
-  const organizationId = (session?.user as any)?.organizationId
+  const organizationId = user.organizationId
 
   let orgName = "Solida"
   let isRestricted = false
   let status = "ACTIVE"
 
   if (organizationId) {
-    const orgUser = await prisma.user.findUnique({ 
-      where: { id: session?.user?.id as string },
-      select: { isActive: true } 
-    })
-
-    if (orgUser && orgUser.isActive === false) {
+    if (!user.isActive) {
       return (
         <div className="flex items-center justify-center h-screen w-screen bg-slate-50 font-sans">
           <div className="bg-white p-8 rounded-2xl shadow-sm text-center max-w-md border border-border/40">
@@ -62,6 +58,23 @@ export default async function DashboardLayout({
   // Server-side route lockdown:
   // If tenant is restricted, they are strictly limited to /app/settings/billing
   if (isRestricted) {
+    if (!canManageOrganization(user.role)) {
+      return (
+        <main className="grid min-h-screen place-items-center bg-background p-6 text-foreground">
+          <div className="max-w-md rounded-xl border bg-card p-6">
+            <h1 className="text-lg font-semibold">Organization access is restricted</h1>
+            <p className="mt-2 text-muted-foreground">Contact your organization administrator to restore access.</p>
+            <form className="mt-4" action={async () => {
+              "use server"
+              const { signOut } = await import("@/auth")
+              await signOut({ redirectTo: "/app/login" })
+            }}>
+              <button type="submit" className="rounded-lg bg-secondary px-4 py-2 text-secondary-foreground">Sign out</button>
+            </form>
+          </div>
+        </main>
+      )
+    }
     const headersList = await headers()
     const currentPath = headersList.get("x-pathname") || ""
     if (currentPath && !currentPath.startsWith("/app/settings/billing")) {
@@ -70,12 +83,12 @@ export default async function DashboardLayout({
   }
 
   return (
-    <div className="h-screen max-h-screen overflow-hidden bg-white font-sans text-navy-900 selection:bg-brand-50 selection:text-brand-700 flex flex-col">
+    <div data-app-theme className="h-screen max-h-screen overflow-hidden bg-background font-sans text-foreground selection:bg-brand-50 selection:text-brand-700 flex flex-col">
       <AccessGate status={status} isRestricted={isRestricted} />
       <div className="shrink-0">
-        <SubscriptionBanner />
+        <SubscriptionBanner canManageBilling={canManageOrganization(user.role)} />
       </div>
-      <DashboardShell user={session?.user} orgName={orgName} isRestricted={isRestricted}>
+      <DashboardShell user={user} orgName={orgName} isRestricted={isRestricted}>
         {children}
       </DashboardShell>
     </div>

@@ -1,25 +1,40 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { LoanProduct } from "@/lib/types"
-import { Search, Plus, X, Box, MoreHorizontal, Edit, Trash2 } from "lucide-react"
+import type { LoanProduct } from "@prisma/client"
+import { Search, Plus, X, Box, Edit, Trash2 } from "lucide-react"
 
-interface ExtendedLoanProduct extends LoanProduct {
-  interestType?: "FLAT" | "REDUCING"; rate?: number; docFee?: number; insuranceFee?: number; penaltyRate?: number;
+type Product = Omit<LoanProduct, "multiplier"> & { multiplier: string }
+
+const emptyProduct = { name: "", loanType: "QUICK", numberOfWeeks: 13, interestType: "FLAT", rate: 0, isActive: true }
+
+function termRate(multiplier: string) {
+  return Number(((Number(multiplier) - 1) * 100).toFixed(2))
 }
 
-function AddProductDrawer({ open, onClose, onSuccess, editProduct }: any) {
-  const [form, setForm] = useState({ name: "", loanType: "QUICK" as any, numberOfWeeks: 13, interestType: "FLAT" as any, rate: 0, docFee: 0, insuranceFee: 0, penaltyRate: 0 })
+function AddProductDrawer({ open, onClose, onSuccess, editProduct }: {
+  open: boolean
+  onClose: () => void
+  onSuccess: (product: Product) => void
+  editProduct: Product | null
+}) {
+  const [form, setForm] = useState(emptyProduct)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState("")
   
   useEffect(() => {
     if (open) {
       if (editProduct) {
-        setForm({ name: editProduct.name, loanType: editProduct.loanType, numberOfWeeks: editProduct.numberOfWeeks, interestType: editProduct.interestType || "FLAT", rate: editProduct.rate || 0, docFee: editProduct.docFee || 0, insuranceFee: editProduct.insuranceFee || 0, penaltyRate: editProduct.penaltyRate || 0 })
+        setForm({
+          name: editProduct.name,
+          loanType: editProduct.loanType,
+          numberOfWeeks: editProduct.numberOfWeeks,
+          interestType: editProduct.interestMethod === "DECLINING_BALANCE" || editProduct.calculationMethod !== "FLAT" ? "DECLINING_BALANCE" : "FLAT",
+          rate: termRate(editProduct.multiplier),
+          isActive: editProduct.isActive,
+        })
       } else {
-        setForm({ name: "", loanType: "QUICK", numberOfWeeks: 13, interestType: "FLAT", rate: 0, docFee: 0, insuranceFee: 0, penaltyRate: 0 })
+        setForm(emptyProduct)
       }
       setError("")
     }
@@ -29,14 +44,20 @@ function AddProductDrawer({ open, onClose, onSuccess, editProduct }: any) {
     e.preventDefault()
     try {
       setSubmitting(true); setError("")
-      const payload = { ...form, multiplier: 1.17, calculationMethod: "FLAT", interestMethod: "FLAT", repaymentFrequency: "WEEKLY", isActive: true }
+      const { name, loanType, numberOfWeeks, interestType, rate, isActive } = form
+      const calculationMethod = interestType === "DECLINING_BALANCE" && editProduct?.calculationMethod === "FIXED_INSTALLMENT"
+        ? "FIXED_INSTALLMENT"
+        : interestType
+      const payload = { name, loanType, numberOfWeeks, multiplier: (1 + rate / 100).toFixed(4), calculationMethod, interestMethod: interestType, isActive }
       const res = await fetch(editProduct ? `/api/loan-products/${editProduct.id}` : '/api/loan-products', {
         method: editProduct ? 'PUT' : 'POST',
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       })
       if (!res.ok) { const d = await res.json(); throw new Error(d.error || "Failed to save product") }
-      onSuccess(); onClose()
+      onSuccess(await res.json())
+      setForm(emptyProduct)
+      onClose()
     } catch (err: any) { setError(err.message) }
     finally { setSubmitting(false) }
   }
@@ -76,25 +97,19 @@ function AddProductDrawer({ open, onClose, onSuccess, editProduct }: any) {
             <div className="flex flex-col gap-1.5">
               <label className="text-[13px] font-medium text-slate-700">Interest Type</label>
               <select value={form.interestType} onChange={e => setForm({...form, interestType: e.target.value})} className={inputCls}>
-                <option value="FLAT">FLAT</option><option value="REDUCING">REDUCING</option>
+                <option value="FLAT">FLAT</option><option value="DECLINING_BALANCE">Reducing balance</option>
               </select>
             </div>
             <div className="flex flex-col gap-1.5">
-              <label className="text-[13px] font-medium text-slate-700">Rate (%) <span className="text-danger-500">*</span></label>
-              <input required type="number" step="0.1" value={form.rate} onChange={e => setForm({...form, rate: parseFloat(e.target.value)||0})} className={inputCls} />
+              <label className="text-[13px] font-medium text-slate-700">Term rate (%) <span className="text-danger-500">*</span></label>
+              <input required type="number" min="0" step="0.01" value={form.rate} onChange={e => setForm({...form, rate: parseFloat(e.target.value)||0})} className={inputCls} />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 border-t border-gray-100 pt-5">
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[13px] font-medium text-slate-700">Doc Fee</label>
-              <input type="number" value={form.docFee} onChange={e => setForm({...form, docFee: parseFloat(e.target.value)||0})} className={inputCls} />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-[13px] font-medium text-slate-700">Insurance Fee</label>
-              <input type="number" value={form.insuranceFee} onChange={e => setForm({...form, insuranceFee: parseFloat(e.target.value)||0})} className={inputCls} />
-            </div>
-          </div>
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <input type="checkbox" checked={form.isActive} onChange={e => setForm({ ...form, isActive: e.target.checked })} />
+            Available for new applications
+          </label>
 
           <div className="mt-auto pt-4 border-t border-gray-100 flex gap-3">
             <button type="button" onClick={onClose} className="flex-1 py-2.5 rounded-lg border border-gray-200 text-[14px] font-medium text-slate-600 hover:bg-gray-50 transition-colors">Cancel</button>
@@ -107,17 +122,21 @@ function AddProductDrawer({ open, onClose, onSuccess, editProduct }: any) {
 }
 
 export default function LoanProductsPage() {
-  const [products, setProducts] = useState<ExtendedLoanProduct[]>([])
+  const [products, setProducts] = useState<Product[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [editingProduct, setEditingProduct] = useState<ExtendedLoanProduct | null>(null)
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null)
   const [search, setSearch] = useState("")
+  const [error, setError] = useState("")
 
   const fetchProducts = async () => {
     try {
       setIsLoading(true)
       const res = await fetch('/api/loan-products')
-      if (res.ok) setProducts(await res.json())
+      if (!res.ok) throw new Error()
+      setProducts(await res.json())
+    } catch {
+      setError("Could not load loan products. Reload the page and try again.")
     } finally { setIsLoading(false) }
   }
   useEffect(() => { fetchProducts() }, [])
@@ -126,8 +145,16 @@ export default function LoanProductsPage() {
     if (!confirm("Are you sure?")) return
     try {
       const res = await fetch(`/api/loan-products/${id}`, { method: 'DELETE' })
-      if (res.ok) window.location.reload()
-    } catch (err) {}
+      if (!res.ok) {
+        const result = await res.json()
+        setError(result.error || "Could not delete the product.")
+        return
+      }
+      setError("")
+      setProducts(current => current.filter(product => product.id !== id))
+    } catch {
+      setError("Could not delete the product. Check whether it is linked to existing loans.")
+    }
   }
 
   const filtered = products.filter(p => {
@@ -142,11 +169,12 @@ export default function LoanProductsPage() {
           <h1 className="text-[26px] font-bold text-navy-900 tracking-tight">Loan Products</h1>
           <p className="text-[14px] text-slate-500 mt-0.5">{isLoading ? "Loading..." : `${products.length} products configured`}</p>
         </div>
-        <button onClick={() => { setEditingProduct(null); setDrawerOpen(true); }} className="flex items-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-[14px] font-medium px-4 py-2.5 rounded-lg shadow-sm transition-colors">
+        <button disabled={isLoading} onClick={() => { setEditingProduct(null); setDrawerOpen(true); }} className="flex items-center gap-2 bg-brand-600 hover:bg-brand-700 text-white text-[14px] font-medium px-4 py-2.5 rounded-lg shadow-sm transition-colors">
           <Plus className="w-4 h-4" /> Create Product
         </button>
       </div>
 
+      {error && <p role="alert" className="mb-4 text-destructive">{error}</p>}
       <div className="flex flex-col sm:flex-row gap-3 mb-5">
         <div className="relative flex-1 max-w-[480px]">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
@@ -162,16 +190,15 @@ export default function LoanProductsPage() {
                 <th className="text-left py-3 px-5 text-[12px] font-semibold text-slate-500 uppercase tracking-wider">Product</th>
                 <th className="text-left py-3 px-4 text-[12px] font-semibold text-slate-500 uppercase tracking-wider">Category</th>
                 <th className="text-left py-3 px-4 text-[12px] font-semibold text-slate-500 uppercase tracking-wider">Terms</th>
-                <th className="text-left py-3 px-4 text-[12px] font-semibold text-slate-500 uppercase tracking-wider">Fees</th>
                 <th className="text-right py-3 px-5 text-[12px] font-semibold text-slate-500 uppercase tracking-wider"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-50">
               {isLoading ? (
-                <tr><td colSpan={5} className="py-20 text-center text-slate-400">Loading products...</td></tr>
+                <tr><td colSpan={4} className="py-20 text-center text-slate-400">Loading products...</td></tr>
               ) : filtered.length === 0 ? (
-                <tr><td colSpan={5} className="py-20 text-center text-slate-400">No products found</td></tr>
-              ) : filtered.map((p: any) => (
+                <tr><td colSpan={4} className="py-20 text-center text-slate-400">No products found</td></tr>
+              ) : filtered.map((p) => (
                 <tr key={p.id} className="hover:bg-gray-50/70 transition-colors group">
                   <td className="py-3.5 px-5">
                     <div className="flex items-center gap-3">
@@ -180,17 +207,14 @@ export default function LoanProductsPage() {
                       </div>
                       <div>
                         <p className="text-[14px] font-semibold text-navy-900">{p.name}</p>
+                        {!p.isActive && <p className="text-xs text-muted-foreground">Inactive</p>}
                       </div>
                     </div>
                   </td>
                   <td className="py-3.5 px-4"><span className="text-[12px] font-medium text-slate-600 bg-slate-100 px-2.5 py-0.5 rounded-full">{p.loanType}</span></td>
                   <td className="py-3.5 px-4 text-[13px] text-slate-600">
                     <div className="font-medium text-navy-900">{p.numberOfWeeks}W</div>
-                    <div className="text-[12px] mt-0.5 text-slate-500">{p.rate || 0}% {p.interestType || "FLAT"}</div>
-                  </td>
-                  <td className="py-3.5 px-4 text-[13px] text-slate-600">
-                    <div>Doc: LKR {p.docFee || 0}</div>
-                    <div className="text-[12px] mt-0.5 text-slate-500">Ins: LKR {p.insuranceFee || 0}</div>
+                    <div className="text-[12px] mt-0.5 text-slate-500">{termRate(p.multiplier)}% {p.interestMethod === "DECLINING_BALANCE" || p.calculationMethod !== "FLAT" ? "Reducing balance" : "Flat"}</div>
                   </td>
                   <td className="py-3.5 px-5 text-right">
                     <div className="flex items-center justify-end gap-3 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -204,7 +228,12 @@ export default function LoanProductsPage() {
           </table>
         </div>
       </div>
-      <AddProductDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} editProduct={editingProduct} onSuccess={() => {}} />
+      <AddProductDrawer open={drawerOpen} onClose={() => setDrawerOpen(false)} editProduct={editingProduct} onSuccess={saved => {
+        setSearch("")
+        setProducts(current => current.some(product => product.id === saved.id)
+          ? current.map(product => product.id === saved.id ? saved : product)
+          : [saved, ...current])
+      }} />
     </div>
   )
 }

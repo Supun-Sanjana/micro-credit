@@ -2,89 +2,147 @@
 import { addDays, addMonths } from "date-fns"
 
 import { getScopedDal } from "@/lib/dal"
-import { requireRole } from "@/lib/auth-utils"
+import { canManageOrganization } from "@/lib/organization-roles"
 import { Prisma } from "@prisma/client"
-import { postJournalEntry, getAccountByCode } from "@/lib/accounting"
+import { getAccountByCode } from "@/lib/accounting"
+import { parseCsv } from "@/lib/csv"
+import { formatMemberNumber, nextMemberSequences } from "@/lib/member-number"
+import { revalidatePath } from "next/cache"
+import prisma from "@/lib/prisma"
 
 async function authorizeMigration() {
-  await requireRole(["SYSTEM_ADMIN", "HEAD_OFFICE"])
+  const dal = await getScopedDal()
+  if (!canManageOrganization(dal.role)) throw new Error("Ask an administrator to run data migrations.")
+  return dal
+}
+
+type MemberCsvRow = {
+  rowNumber: number
+  data: Record<string, string>
+  errors: string[]
+}
+
+function readMemberRows(csvText: string) {
+  const [header, ...records] = parseCsv(csvText)
+  if (!header || !records.length) throw new Error("Add a header and at least one member row.")
+  const columns = header.cells.map(value => value.toLowerCase())
+  if (new Set(columns).size !== columns.length) throw new Error("Remove duplicate column names from the header.")
+  const missing = ["name", "nic", "centrecode"].filter(key => !columns.includes(key))
+  if (missing.length) throw new Error("Add the required columns " + missing.join(", ") + ".")
+  return records.map(record => ({
+    rowNumber: record.line,
+    data: Object.fromEntries(columns.map((key, index) => [key, record.cells[index] ?? ""])),
+    errors: record.cells.length === columns.length ? [] : ["Column count differs from the header"],
+  }))
+}
+
+async function validateMemberRows(db: Prisma.TransactionClient, organizationId: string, rows: MemberCsvRow[]) {
+  const codes = [...new Set(rows.map(row => row.data.centrecode).filter(Boolean))]
+  const nics = [...new Set(rows.map(row => row.data.nic).filter(Boolean))]
+  const [centres, existing] = await Promise.all([
+    db.centre.findMany({
+      where: { centreCode: { in: codes }, branch: { organizationId } },
+      select: { id: true, centreCode: true, branch: { select: { code: true } } },
+    }),
+    db.member.findMany({
+      where: { organizationId, nic: { in: nics, mode: "insensitive" } },
+      select: { nic: true },
+    }),
+  ])
+  const existingNics = new Set(existing.map(member => member.nic?.toUpperCase()))
+  const seenNics = new Set<string>()
+  return rows.map(({ rowNumber, data, errors: initialErrors }) => {
+    const errors = [...initialErrors]
+    const nic = data.nic?.toUpperCase()
+    if (!data.name) errors.push("Missing name")
+    if (!nic) errors.push("Missing NIC")
+    else if (existingNics.has(nic)) errors.push("This NIC is already registered")
+    else if (seenNics.has(nic)) errors.push("Duplicate NIC in this file")
+    const matches = centres.filter(centre =>
+      centre.centreCode === data.centrecode && (!data.branchcode || centre.branch.code === data.branchcode)
+    )
+    if (!data.centrecode) errors.push("Missing centreCode")
+    else if (!matches.length) errors.push("Centre code was not found. Check centreCode and branchCode.")
+    else if (matches.length > 1) errors.push("Centre code is shared by multiple branches. Add branchCode.")
+    if (!errors.length) seenNics.add(nic)
+    return { rowNumber, data, errors, valid: errors.length === 0, centre: matches[0] }
+  })
 }
 
 export async function previewMemberMigration(csvText: string) {
-  await authorizeMigration()
-  const dal = await getScopedDal()
-  
-  const lines = csvText.split("\n").map(l => l.trim()).filter(l => l.length > 0)
-  if (lines.length < 2) throw new Error("CSV must contain a header and at least one row.")
-  
-  const headers = lines[0].toLowerCase().split(",")
-  const rows = lines.slice(1).map(line => {
-    const values = line.split(",")
-    const row: any = {}
-    headers.forEach((h, i) => { row[h.trim()] = values[i]?.trim() })
-    return row
-  })
+  let rows: MemberCsvRow[]
+  try {
+    rows = readMemberRows(csvText)
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "Check the CSV format and try again." }
+  }
 
-  // Validate relationships
-  const centreCodes = [...new Set(rows.map(r => r.centrecode).filter(Boolean))] as string[]
-  const centres = await dal.prisma.centre.findMany({
-    where: { centreCode: { in: centreCodes }, branch: { organizationId: dal.organizationId } }
-  })
-  const validCentreCodes = new Set(centres.map(c => c.centreCode))
-
-  const results = rows.map((row, index) => {
-    const errors = []
-    if (!row.name) errors.push("Missing name")
-    if (!row.nic) errors.push("Missing NIC")
-    if (!row.centrecode) errors.push("Missing centreCode")
-    else if (!validCentreCodes.has(row.centrecode)) errors.push(`Centre code not found: ${row.centrecode}`)
-
-    return { rowNumber: index + 2, data: row, errors, valid: errors.length === 0 }
-  })
-
-  return { total: results.length, valid: results.filter(r => r.valid).length, errors: results.filter(r => !r.valid).length, rows: results }
+  try {
+    const dal = await authorizeMigration()
+    const validated = await validateMemberRows(prisma, dal.organizationId, rows)
+    const valid = validated.filter(row => row.valid).length
+    return { total: rows.length, valid, errors: rows.length - valid, rows: validated.map(({ centre, ...row }) => row) }
+  } catch (error) {
+    console.error("[Member migration] Preview failed", error)
+    return { error: "Could not validate this file. Check your administrator access and try again." }
+  }
 }
 
-export async function executeMemberMigration(validRows: any[]) {
-  await authorizeMigration()
-  const dal = await getScopedDal()
+export async function executeMemberMigration(csvText: string, selectedLines: number[]) {
+  try {
+    const { organizationId } = await authorizeMigration()
+    const selected = new Set(selectedLines)
+    const rows = readMemberRows(csvText).filter(row => selected.has(row.rowNumber))
+    if (!rows.length || rows.length !== selected.size) return { error: "Preview the file again before importing." }
 
-  const centres = await dal.prisma.centre.findMany({
-    where: { branch: { organizationId: dal.organizationId } }
-  })
-  const centreMap = new Map(centres.map(c => [c.centreCode, c.id]))
+    const result = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`
+      const validated = await validateMemberRows(tx, organizationId, rows)
+      const invalid = validated.find(row => !row.valid)
+      if (invalid) {
+        return { error: "Line " + invalid.rowNumber + " needs attention. " + invalid.errors.join(". ") + ". Preview the file again." }
+      }
 
-  let imported = 0
-  await dal.prisma.$transaction(async (tx) => {
-    for (const row of validRows) {
-      const centreId = centreMap.get(row.centrecode)
-      if (!centreId) continue // Should have been caught in preview
+      const codes = [...new Set(validated.map(row => row.centre.centreCode))]
+      const existing = await tx.member.findMany({
+        where: { organizationId, OR: codes.map(code => ({ memberNumber: { startsWith: code + "/" } })) },
+        select: { memberNumber: true },
+      })
+      const nextByCode = nextMemberSequences(existing)
 
-      // Auto-generate member number
-      const existingCount = await tx.member.count({ where: { centreId } })
-      const memberNumber = `${row.centrecode}/${String(existingCount + 1).padStart(3, '0')}`
-
-      await tx.member.create({
-        data: {
-          organizationId: dal.organizationId,
-          centreId,
-          memberNumber,
-          name: row.name,
-          nic: row.nic,
-          contact1: row.contact,
-          address: row.address
+      const data = validated.map(({ data, centre }) => {
+        const sequence = nextByCode.get(centre.centreCode) ?? 1
+        nextByCode.set(centre.centreCode, sequence + 1)
+        return {
+          organizationId,
+          centreId: centre.id,
+          memberNumber: formatMemberNumber(centre.centreCode, sequence),
+          name: data.name,
+          nic: data.nic,
+          contact1: data.contact || null,
+          address: data.address || null,
         }
       })
-      imported++
-    }
-  })
+      const { count } = await tx.member.createMany({ data })
+      return { success: true, imported: count }
+    }, { timeout: 30000 })
 
-  return { success: true, imported }
+    if (result.success) {
+      revalidatePath("/app/members")
+      revalidatePath("/app/dashboard")
+    }
+    return result
+  } catch (error) {
+    console.error("[Member migration] Import failed", error)
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      return { error: "A member number was taken during the import. Preview the file again and retry." }
+    }
+    return { error: "Could not confirm the import. Preview the file again to check which members are already registered." }
+  }
 }
 
 export async function previewLoanMigration(csvText: string) {
-  await authorizeMigration()
-  const dal = await getScopedDal()
+  const dal = await authorizeMigration()
   
   const lines = csvText.split("\n").map(l => l.trim()).filter(l => l.length > 0)
   if (lines.length < 2) throw new Error("CSV must contain a header and at least one row.")
@@ -103,7 +161,7 @@ export async function previewLoanMigration(csvText: string) {
   })
   const validNics = new Set(members.map(m => m.nic))
 
-  const products = await dal.prisma.loanProduct.findMany()
+  const products = await dal.prisma.loanProduct.findMany({ where: { organizationId: dal.organizationId } })
   const validProducts = new Set(products.map(p => p.name))
 
   const results = rows.map((row, index) => {
@@ -125,8 +183,7 @@ export async function previewLoanMigration(csvText: string) {
 }
 
 export async function executeLoanMigration(validRows: any[]) {
-  await authorizeMigration()
-  const dal = await getScopedDal()
+  const dal = await authorizeMigration()
 
   const members = await dal.prisma.member.findMany({
     where: { organizationId: dal.organizationId },
@@ -134,7 +191,7 @@ export async function executeLoanMigration(validRows: any[]) {
   })
   const memberMap = new Map(members.map(m => [m.nic, m]))
 
-  const products = await dal.prisma.loanProduct.findMany()
+  const products = await dal.prisma.loanProduct.findMany({ where: { organizationId: dal.organizationId } })
   const productMap = new Map(products.map(p => [p.name, p]))
 
   let imported = 0

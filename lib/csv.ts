@@ -48,3 +48,48 @@ export function csvCell(value: unknown): string {
 export function csvRow(values: unknown[]): string {
   return values.map(csvCell).join(",") + "\r\n"
 }
+
+/** Read comma-separated records, including quoted commas, quotes and line breaks. */
+export function parseCsv(text: string): Array<{ line: number; cells: string[] }> {
+  const source = text.replace(/^\uFEFF/, "")
+  const records: Array<{ line: number; cells: string[] }> = []
+  let cells: string[] = []
+  let cell = ""
+  let quoted = false
+  let closedQuote = false
+  let line = 1
+  let recordLine = 1
+
+  for (let i = 0; i <= source.length; i++) {
+    const char = source[i]
+    if (quoted && char === '"' && source[i + 1] === '"') {
+      cell += '"'
+      i++
+    } else if (quoted && char === '"') {
+      quoted = false
+      closedQuote = true
+    } else if (quoted) {
+      if (char === undefined) throw new Error("Unclosed quoted field on line " + recordLine + ".")
+      if (char === "\n" || (char === "\r" && source[i + 1] !== "\n")) line++
+      cell += char
+    } else if (char === '"' && !cell.trim() && !closedQuote) {
+      cell = ""
+      quoted = true
+    } else if (char === "," || char === "\r" || char === "\n" || char === undefined) {
+      cells.push(cell.trim())
+      cell = ""
+      closedQuote = false
+      if (char !== ",") {
+        if (cells.length > 1 || cells[0]) records.push({ line: recordLine, cells })
+        cells = []
+        if (char === "\r" && source[i + 1] === "\n") i++
+        recordLine = ++line
+      }
+    } else if (char === '"' || (closedQuote && char.trim())) {
+      throw new Error("Unexpected character in a quoted field on line " + line + ".")
+    } else if (!closedQuote) {
+      cell += char
+    }
+  }
+  return records
+}

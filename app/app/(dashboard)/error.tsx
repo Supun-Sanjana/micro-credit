@@ -13,8 +13,9 @@ export default function DashboardError({
     <div className="flex items-center justify-center min-h-[60vh] font-sans px-5">
       <div className="text-center max-w-md">
         <div className="w-14 h-14 rounded-full bg-red-50 flex items-center justify-center mx-auto mb-5 text-xl">⚠️</div>
-        <h2 className="text-xl font-semibold text-navy-900 mb-3">Something went wrong</h2>
-        <p className="text-slate-500 mb-6 leading-relaxed text-sm">An error occurred while loading this page. Please try again.</p>
+        <h2 className="text-xl font-semibold text-foreground mb-3">This page could not load</h2>
+        <p className="text-muted-foreground mb-6 leading-relaxed text-sm">Try loading the page again. If it still fails, share the error reference with your administrator.</p>
+        {error.digest && <p className="mb-4 text-sm text-muted-foreground">Error reference {error.digest}</p>}
         <div className="flex gap-3 justify-center">
           <button
             onClick={() => reset()}

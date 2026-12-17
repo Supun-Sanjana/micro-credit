@@ -1,16 +1,20 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef, useCallback } from "react"
 import { getMemberSavingsAccounts, openSavingsAccount, postSavingsTransaction, getSavingsProducts } from "@/app/actions/savings"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Button } from "@/components/ui/button"
 
-export function MemberSavings({ memberId }: { memberId: string }) {
+export function MemberSavings({ memberId, canManage }: { memberId: string; canManage: boolean }) {
   const [accounts, setAccounts] = useState<any[]>([])
   const [products, setProducts] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
+  const [notice, setNotice] = useState("")
+  const request = useRef<{ payload: string; reference: string } | null>(null)
 
   const [isOpening, setIsOpening] = useState(false)
   const [newAccProduct, setNewAccProduct] = useState("")
@@ -22,54 +26,76 @@ export function MemberSavings({ memberId }: { memberId: string }) {
   const [txAmount, setTxAmount] = useState<number>(0)
   const [txNotes, setTxNotes] = useState("")
 
-  const loadData = async () => {
-    setLoading(true)
-    const [accs, prods] = await Promise.all([
-      getMemberSavingsAccounts(memberId),
-      getSavingsProducts()
-    ])
-    setAccounts(accs)
-    setProducts(prods)
-    setLoading(false)
-  }
-
-  useEffect(() => {
-    loadData()
+  const loadData = useCallback(async () => {
+    try {
+      const [accs, prods] = await Promise.all([
+        getMemberSavingsAccounts(memberId),
+        getSavingsProducts(),
+      ])
+      setAccounts(accs)
+      setProducts(prods.filter(product => product.isActive))
+    } catch {
+      setError("Could not load savings. Reload this page to check the latest balance and history.")
+    } finally {
+      setLoading(false)
+    }
   }, [memberId])
+
+  useEffect(() => { void loadData() }, [loadData])
 
   const handleOpenAccount = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!newAccProduct || !newAccNumber) return
-    const res = await openSavingsAccount({
-      memberId,
-      savingsProductId: newAccProduct,
-      accountNumber: newAccNumber
-    })
-    if (res.error) alert(res.error)
-    else {
+    if (saving || !newAccProduct || !newAccNumber.trim()) return
+    setSaving(true)
+    setNotice("")
+    setError("")
+    try {
+      const res = await openSavingsAccount({ memberId, savingsProductId: newAccProduct, accountNumber: newAccNumber.trim() })
+      if (res.error) {
+        setError(res.error)
+        return
+      }
       setNewAccProduct("")
       setNewAccNumber("")
       setIsOpening(false)
-      loadData()
+      setNotice("Savings account opened.")
+      await loadData()
+    } catch {
+      setError("Could not confirm account creation. Check the account list before trying again.")
+    } finally {
+      setSaving(false)
     }
   }
 
   const handleTransaction = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!txAccountId || txAmount <= 0) return
-    const res = await postSavingsTransaction({
-      accountId: txAccountId,
-      type: txType,
-      amount: txAmount,
-      notes: txNotes
-    })
-    if (res.error) alert(res.error)
-    else {
+    if (saving || !txAccountId || txAmount <= 0) return
+    setSaving(true)
+    setNotice("")
+    setError("")
+    try {
+      const data = { accountId: txAccountId, type: txType, amount: txAmount, notes: txNotes }
+      const payload = JSON.stringify(data)
+      if (request.current?.payload !== payload) {
+        request.current = { payload, reference: crypto.randomUUID() }
+      }
+      const res = await postSavingsTransaction({ ...data, reference: request.current.reference })
+      if (res.error) {
+        setError(res.error)
+        return
+      }
+      request.current = null
       setTxAccountId("")
+      setTxType("DEPOSIT")
       setTxAmount(0)
       setTxNotes("")
       setIsTransacting(false)
-      loadData()
+      setNotice("Savings transaction posted.")
+      await loadData()
+    } catch {
+      setError("Could not confirm posting. Keep the same values to retry, or check the account history.")
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -77,11 +103,13 @@ export function MemberSavings({ memberId }: { memberId: string }) {
 
   return (
     <div className="space-y-6">
+      {error && <p role="alert" className="text-destructive">{error}</p>}
+      {notice && <p role="status" className="text-foreground">{notice}</p>}
       <div className="flex justify-between items-center">
         <h3 className="text-xl font-bold">Savings Accounts</h3>
-        <Button onClick={() => setIsOpening(!isOpening)} variant="outline">
+        {canManage && <Button disabled={saving} onClick={() => setIsOpening(!isOpening)} variant="outline">
           {isOpening ? "Cancel" : "Open Account"}
-        </Button>
+        </Button>}
       </div>
 
       {isOpening && (
@@ -112,7 +140,7 @@ export function MemberSavings({ memberId }: { memberId: string }) {
                   required
                 />
               </div>
-              <Button type="submit" className="bg-navy-900 text-white">Create Account</Button>
+              <Button type="submit" disabled={saving} className="bg-navy-900 text-white">Create Account</Button>
             </form>
           </CardContent>
         </Card>
@@ -150,10 +178,11 @@ export function MemberSavings({ memberId }: { memberId: string }) {
                   </select>
                 </div>
                 <div className="flex-1">
-                  <label className="text-sm font-medium mb-1 block">Amount</label>
-                  <input 
+                  <label htmlFor="savings-amount" className="text-sm font-medium mb-1 block">Amount</label>
+                  <input id="savings-amount"
                     type="number"
-                    min="1"
+                    min="0.01"
+                    step="0.01"
                     className="w-full border rounded p-2 bg-white"
                     value={txAmount}
                     onChange={e => setTxAmount(parseFloat(e.target.value) || 0)}
@@ -171,8 +200,8 @@ export function MemberSavings({ memberId }: { memberId: string }) {
                     onChange={e => setTxNotes(e.target.value)}
                   />
                 </div>
-                <Button type="submit" className="bg-blue-600 text-white">Process</Button>
-                <Button type="button" variant="outline" onClick={() => setIsTransacting(false)}>Cancel</Button>
+                <Button type="submit" disabled={saving} className="bg-blue-600 text-white">Process</Button>
+                <Button type="button" disabled={saving} variant="outline" onClick={() => setIsTransacting(false)}>Cancel</Button>
               </div>
             </form>
           </CardContent>
@@ -192,10 +221,10 @@ export function MemberSavings({ memberId }: { memberId: string }) {
                 </div>
                 <div className="text-right">
                   <div className="text-2xl font-bold">LKR {Number(acc.balance).toLocaleString()}</div>
-                  <Button variant="link" size="sm" onClick={() => {
+                  {canManage && acc.status === "ACTIVE" && <Button disabled={saving} variant="link" size="sm" onClick={() => {
                     setTxAccountId(acc.id)
                     setIsTransacting(true)
-                  }}>Transact</Button>
+                  }}>Transact</Button>}
                 </div>
               </CardHeader>
               <CardContent>

@@ -1,5 +1,6 @@
 "use client"
 
+import { notify } from "@/components/operation-notification"
 import React, { useState } from "react"
 import Link from "next/link"
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query"
@@ -36,7 +37,7 @@ export function DocumentsClient() {
       queryClient.invalidateQueries({ queryKey: ["documents"] })
     },
     onError: () => {
-      alert("Error updating status")
+      notify("Could not update the document status. Reload and try again.")
     },
   })
 
@@ -51,10 +52,10 @@ export function DocumentsClient() {
         const data = await res.json()
         window.open(data.url, "_blank")
       } else {
-        alert("Failed to view document")
+        notify("Failed to view document")
       }
     } catch (e) {
-      alert("Error viewing document")
+      notify("Could not open the document. Check your connection and try again.")
     }
   }
 

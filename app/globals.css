@@ -47,7 +47,7 @@
     --secondary-foreground: 210 40% 98%;
 
     --muted: 215 28% 17%;
-    --muted-foreground: 215 20% 65%; /* #94A3B8 */
+    --muted-foreground: 215 20% 72%;
 
     --accent: 215 28% 17%;
     --accent-foreground: 210 40% 98%;
@@ -108,4 +108,118 @@
 }
 .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.3);
+}
+
+/* Legacy operator screens share the semantic dark palette. Explicit dark utilities still take precedence. */
+:where(.dark) [data-app-theme] {
+  color-scheme: dark;
+}
+
+:where(.dark) :where([data-app-theme]) :is(.bg-white, .bg-white\/80, .bg-\[\#ffffff\]) {
+  background-color: hsl(var(--card));
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  [class~="bg-slate-50"], [class*=" bg-slate-50/"], [class^="bg-slate-50/"],
+  [class~="bg-gray-50"], [class*=" bg-gray-50/"], [class^="bg-gray-50/"],
+  .bg-slate-100, .bg-gray-100, .bg-slate-200, .bg-gray-200, .bg-navy-50,
+  .bg-\[\#f4f4f4\], .bg-\[\#f8f8f8\], .bg-\[\#ececec\], .bg-\[\#fafafa\],
+  .bg-\[\#eef2f6\], .bg-\[\#fdfbf7\], .bg-\[\#f7f2ea\]\/20, .bg-\[\#f7f2ea\]\/40
+) {
+  background-color: hsl(var(--muted));
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .text-navy-900, .text-navy-950, .text-slate-900, .text-slate-800, .text-gray-900,
+  .text-gray-800, .text-slate-700, .text-gray-700, .text-\[\#1e293b\]
+) {
+  color: hsl(var(--foreground));
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .text-slate-600, .text-slate-500, .text-slate-400, .text-gray-500, .text-gray-400
+) {
+  color: hsl(var(--muted-foreground));
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .border-gray-100, .border-gray-200, .border-gray-300, .border-slate-100,
+  .border-slate-200, .border-\[\#ececec\], .border-\[\#ececec\]\/60, .border-\[\#f2f2f3\],
+  .border-\[\#d9cfc0\], .border-\[\#d9cfc0\]\/40, .border-\[\#d9cfc0\]\/60
+) {
+  border-color: hsl(var(--border));
+}
+
+:where(.dark) :where([data-app-theme]) :is(.divide-gray-50, .divide-gray-100, .divide-slate-100) > :where(:not([hidden]) ~ :not([hidden])) {
+  border-color: hsl(var(--border));
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .hover\:bg-white, .hover\:bg-slate-50, .hover\:bg-gray-50, .hover\:bg-gray-50\/70,
+  .hover\:bg-gray-100, .hover\:bg-\[\#fafafa\]
+):hover,
+:where(.dark) :where([data-app-theme]) .focus\:bg-white:focus {
+  background-color: hsl(var(--accent));
+}
+
+:where(.dark) :where([data-app-theme]) .hover\:text-navy-900:hover {
+  color: hsl(var(--foreground));
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .bg-danger-50, .bg-red-50, .bg-red-100, .bg-\[\#fce8e6\], .bg-\[\#ffebee\]
+) {
+  background-color: #451b25;
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .text-danger-500, .text-danger-600, .text-danger-700, .text-red-500, .text-red-600,
+  .text-red-700, .text-red-800, .text-\[\#c5221f\]
+) {
+  color: hsl(var(--destructive));
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .bg-success-50, .bg-green-50, .bg-green-100, .bg-\[\#e6f4ea\], .bg-\[\#e8f5e9\], .bg-\[\#f0f9f4\]
+) {
+  background-color: #143427;
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .text-green-600, .text-green-700, .text-green-800, .text-success-700,
+  .text-\[\#137333\], .text-\[\#166534\], .text-\[\#2e7d32\], .text-\[\#137333\]\/85,
+  .text-\[\#166534\]\/90, .text-\[\#059669\]
+) {
+  color: #86efac;
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .bg-orange-50, .bg-amber-50, .bg-yellow-100, .bg-\[\#fff8e1\], .bg-\[\#fbe1d1\], .bg-\[\#feefe6\]
+) {
+  background-color: #3d2b1d;
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .text-orange-700, .text-orange-800, .text-amber-700, .text-amber-900,
+  .text-yellow-800, .text-\[\#5d2a1a\], .text-\[\#f57f17\]
+) {
+  color: #fcd796;
+}
+
+:where(.dark) :where([data-app-theme]) :is(.bg-blue-50, .bg-teal-50, .bg-brand-50) {
+  background-color: #183247;
+}
+
+:where(.dark) :where([data-app-theme]) :is(
+  .text-blue-600, .text-blue-700, .text-blue-800, .text-teal-700, .text-brand-600, .text-brand-700
+) {
+  color: #93d5f3;
+}
+
+:where(.dark) :where([data-app-theme]) .bg-\[\#f0ecfc\] {
+  background-color: #2e2648;
+}
+
+:where(.dark) :where([data-app-theme]) .text-\[\#4a2bb3\] {
+  color: #d8b4fe;
 }
