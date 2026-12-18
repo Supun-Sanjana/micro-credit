@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
+import { useQueryClient } from "@tanstack/react-query"
 import Link from "next/link"
 import type { Member } from "@/lib/types"
 import type { LoanProduct } from "@prisma/client"
@@ -29,6 +30,7 @@ async function getMembers() {
 
 export default function NewLoanPage() {
   const router = useRouter()
+  const queryClient = useQueryClient()
   const [step, setStep] = useState<1 | 2>(1)
   
   const [members, setMembers] = useState<Member[]>([])
@@ -108,6 +110,7 @@ export default function NewLoanPage() {
         body: JSON.stringify({ memberId: formData.memberId, loanProductId: formData.loanProductId, loanAmount: formData.loanAmount, guarantors: hasGuarantor ? [guarantor] : [] })
       })
       if (res.ok) {
+        void queryClient.invalidateQueries({ queryKey: ["loans"] })
         router.push("/app/loans")
       } else {
         const result = await res.json()
