@@ -85,8 +85,13 @@ export default function MigrationsPage() {
           setCsvText("")
         }
       } else {
-        setResult(await executeLoanMigration(validRows.map((row: { data: unknown }) => row.data)))
+        const res = await executeLoanMigration(validRows.map((row: { data: Record<string, string> }) => row.data))
         setPreview(null)
+        if (res.error) {
+          setError(res.error)
+          return
+        }
+        setResult(res)
         setFile(null)
         setCsvText("")
       }

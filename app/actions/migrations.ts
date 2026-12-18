@@ -1,10 +1,12 @@
 "use server"
+import { createHash } from "node:crypto"
 import { addDays, addMonths } from "date-fns"
 
 import { getScopedDal } from "@/lib/dal"
 import { canManageOrganization } from "@/lib/organization-roles"
 import { Prisma } from "@prisma/client"
-import { getAccountByCode } from "@/lib/accounting"
+import { getAccountByCode, postJournalEntry } from "@/lib/accounting"
+import { defaultChart } from "@/lib/default-chart-of-accounts"
 import { parseCsv } from "@/lib/csv"
 import { formatMemberNumber, nextMemberSequences } from "@/lib/member-number"
 import { revalidatePath } from "next/cache"
@@ -182,124 +184,125 @@ export async function previewLoanMigration(csvText: string) {
   return { total: results.length, valid: results.filter(r => r.valid).length, errors: results.filter(r => !r.valid).length, rows: results }
 }
 
-export async function executeLoanMigration(validRows: any[]) {
-  const dal = await authorizeMigration()
+export async function executeLoanMigration(validRows: Record<string, string | undefined>[]) {
+  try {
+    const { organizationId } = await authorizeMigration()
+    if (!validRows.length) return { error: "Preview the file again before importing." }
 
-  const members = await dal.prisma.member.findMany({
-    where: { organizationId: dal.organizationId },
-    include: { centre: true }
-  })
-  const memberMap = new Map(members.map(m => [m.nic, m]))
+    const rows = validRows.map(row => ({
+      memberNic: row.membernic,
+      productName: row.productname,
+      loanAmount: new Prisma.Decimal(row.loanamount ?? NaN),
+      outstanding: new Prisma.Decimal(row.outstanding ?? NaN),
+      weeksRemaining: Number(row.weeksremaining),
+      grantedDate: row.granteddate || "",
+    }))
+    if (rows.some(row => !row.memberNic || !row.productName ||
+      !row.loanAmount.isFinite() || row.loanAmount.lte(0) || row.loanAmount.gte(1e10) || row.loanAmount.decimalPlaces() > 2 ||
+      !row.outstanding.isFinite() || row.outstanding.lte(0) || row.outstanding.gte(1e10) || row.outstanding.decimalPlaces() > 2 ||
+      !Number.isInteger(row.weeksRemaining) || row.weeksRemaining < 1 ||
+      (row.grantedDate && !Number.isFinite(Date.parse(row.grantedDate))))) {
+      return { error: "Check that each loan has a borrower, product, positive amounts, whole remaining instalments, and a valid grant date if supplied." }
+    }
+    const sourceId = createHash("sha256").update(JSON.stringify(rows.map(row => JSON.stringify(row)).sort())).digest("hex")
 
-  const products = await dal.prisma.loanProduct.findMany({ where: { organizationId: dal.organizationId } })
-  const productMap = new Map(products.map(p => [p.name, p]))
-
-  let imported = 0
-  let totalReceivableValue = new Prisma.Decimal(0)
-
-  // Use a transaction for safety
-  await dal.prisma.$transaction(async (tx) => {
-    for (const row of validRows) {
-      const member = memberMap.get(row.membernic)
-      const product = productMap.get(row.productname)
-      if (!member || !product) continue
-
-      const loanAmount = new Prisma.Decimal(row.loanamount)
-      const outstanding = new Prisma.Decimal(row.outstanding)
-      const weeksRemaining = Number(row.weeksremaining)
-      const totalPaid = loanAmount.minus(outstanding) // Approximation if flat rate, but we trust the outstanding provided.
-      
-      const loan = await tx.loan.create({
-        data: {
-          memberId: member.id,
-          loanProductId: product.id,
-          loanType: product.loanType,
-          loanAmount: loanAmount,
-          weeklyRental: outstanding.dividedBy(weeksRemaining), // Simplistic assumption for legacy remaining schedules
-          numberOfWeeks: product.numberOfWeeks,
-          totalReceivable: loanAmount, // Keeping simplistic for migration
-          grantedDate: new Date(row.granteddate || new Date()),
-          status: 'ACTIVE',
-          verificationStatus: 'VERIFIED',
-          outstanding: outstanding,
-          totalPaid: totalPaid.gte(0) ? totalPaid : 0,
-        }
+    return await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Organization" WHERE id = ${organizationId} FOR UPDATE`
+      const previous = await tx.journalEntry.findUnique({
+        where: { organizationId_sourceType_sourceId: { organizationId, sourceType: "LOAN_IMPORT", sourceId } },
       })
+      if (previous) return { error: "These loans were already imported from this batch. Check the loan portfolio for the existing records." }
 
-      // Generate remaining schedule rows
-        const schedules = []
-        let currentDate = new Date()
-        const frequency = product.repaymentFrequency || 'WEEKLY'
-        for (let i = 1; i <= weeksRemaining; i++) {
-          if (frequency === 'DAILY') {
-            currentDate = addDays(currentDate, 1)
-          } else if (frequency === 'WEEKLY') {
-            currentDate = addDays(currentDate, 7)
-          } else if (frequency === 'BIWEEKLY') {
-            currentDate = addDays(currentDate, 14)
-          } else if (frequency === 'MONTHLY') {
-            currentDate = addMonths(currentDate, 1)
-          }
-          
-          schedules.push({
-            loanId: loan.id,
-            instalmentNumber: product.numberOfWeeks - weeksRemaining + i,
-            scheduledDate: currentDate,
-            scheduledAmount: loan.weeklyRental,
-            isPaid: false
-          })
-        }
-
-      if (schedules.length > 0) {
-        await tx.repaymentSchedule.createMany({ data: schedules })
+      const [members, products] = await Promise.all([
+        tx.member.findMany({
+          where: { organizationId, nic: { in: rows.flatMap(row => row.memberNic ? [row.memberNic] : []) } },
+          select: { id: true, nic: true, centre: { select: { branchId: true } } },
+        }),
+        tx.loanProduct.findMany({ where: { organizationId } }),
+      ])
+      const matchedRows = rows.map(row => ({
+        ...row,
+        members: members.filter(member => member.nic === row.memberNic),
+        products: products.filter(product => product.name === row.productName),
+      }))
+      if (matchedRows.some(row => row.members.length !== 1 || row.products.length !== 1)) {
+        return { error: "Each row needs exactly one matching member and loan product. Check the records and preview the file again." }
+      }
+      if (matchedRows.some(row => row.weeksRemaining > row.products[0].numberOfWeeks || row.products[0].repaymentFrequency === "CUSTOM")) {
+        return { error: "Check that remaining instalments fit the product term and that each product uses a supported repayment frequency." }
       }
 
-      imported++
-      totalReceivableValue = totalReceivableValue.add(outstanding)
-    }
+      const accountDefinitions = [
+        ...defaultChart.filter(account => account.code === "1100"),
+        { code: "3900", name: "Opening Balances / Migration", type: "EQUITY" as const },
+      ]
+      const accounts = await tx.chartOfAccount.findMany({ where: { organizationId, code: { in: ["1100", "3900"] } } })
+      if (accounts.some(account => !account.isActive || account.type !== accountDefinitions.find(definition => definition.code === account.code)?.type)) {
+        return { error: "Ask an accountant to check that accounts 1100 and 3900 are active and use the correct account types." }
+      }
+      await tx.chartOfAccount.createMany({
+        data: accountDefinitions.map(account => ({ ...account, organizationId })),
+        skipDuplicates: true,
+      })
+      const receivable = await getAccountByCode(organizationId, "1100", tx)
+      const equity = await getAccountByCode(organizationId, "3900", tx)
 
-    // POST JOURNAL ENTRY for Migration (Opening Balances)
-    // Debit 1100 (Loan Receivable)
-    // Credit 3900 (Opening Balances Equity) - or equivalent
-    try {
-      const receivableAccount = await getAccountByCode(dal.organizationId, '1100', tx)
-      let equityAccount = await getAccountByCode(dal.organizationId, '3900', tx)
-      
-      if (!equityAccount) {
-         // Create it if it doesn't exist
-         equityAccount = await tx.chartOfAccount.create({
-            data: {
-              organizationId: dal.organizationId,
-              code: '3900',
-              name: 'Opening Balances / Migration',
-              type: 'EQUITY'
-            }
-         })
+      const now = new Date()
+      let totalValue = new Prisma.Decimal(0)
+      for (const row of matchedRows) {
+        const [member] = row.members
+        const [product] = row.products
+        const weeklyRental = row.outstanding.dividedBy(row.weeksRemaining).toDecimalPlaces(2)
+        const totalPaid = Prisma.Decimal.max(row.loanAmount.minus(row.outstanding), 0)
+        let scheduledDate = now
+        const schedule = Array.from({ length: row.weeksRemaining }, (_, index) => {
+          if (product.repaymentFrequency === "MONTHLY") scheduledDate = addMonths(scheduledDate, 1)
+          else scheduledDate = addDays(scheduledDate, product.repaymentFrequency === "DAILY" ? 1 : product.repaymentFrequency === "BIWEEKLY" ? 14 : 7)
+          return {
+            instalmentNumber: product.numberOfWeeks - row.weeksRemaining + index + 1,
+            scheduledDate,
+            scheduledAmount: weeklyRental,
+          }
+        })
+        await tx.loan.create({
+          data: {
+            memberId: member.id,
+            loanProductId: product.id,
+            loanType: product.loanType,
+            loanAmount: row.loanAmount,
+            weeklyRental,
+            numberOfWeeks: product.numberOfWeeks,
+            totalReceivable: row.loanAmount,
+            grantedDate: row.grantedDate ? new Date(row.grantedDate) : now,
+            status: "ACTIVE",
+            verificationStatus: "VERIFIED",
+            outstanding: row.outstanding,
+            totalPaid,
+            repaymentSchedule: { createMany: { data: schedule } },
+          },
+        })
+        totalValue = totalValue.add(row.outstanding)
       }
 
-      const journal = await tx.journalEntry.create({
-        data: {
-          organizationId: dal.organizationId,
-          branchId: members[0]?.centre.branchId,
-          entryDate: new Date(),
-          reference: `MIGRATE-${Date.now()}`,
-          description: `Legacy Loan Migration Batch`,
-          sourceType: 'SYSTEM',
-          sourceId: 'MIGRATION',
-          lines: {
-            create: [
-              { accountId: receivableAccount.id, debit: totalReceivableValue, credit: 0 },
-              { accountId: equityAccount.id, debit: 0, credit: totalReceivableValue }
-            ]
-          }
-        }
+      const branches = [...new Set(matchedRows.map(row => row.members[0].centre.branchId))]
+      await postJournalEntry({
+        tx,
+        organizationId,
+        branchId: branches.length === 1 ? branches[0] : undefined,
+        entryDate: now,
+        reference: `MIGRATE-${sourceId.slice(0, 12)}`,
+        description: "Legacy Loan Migration Batch",
+        sourceType: "LOAN_IMPORT",
+        sourceId,
+        lines: [
+          { accountId: receivable.id, debit: totalValue, credit: 0 },
+          { accountId: equity.id, debit: 0, credit: totalValue },
+        ],
       })
-    } catch (err) {
-      console.error("Migration journal failed", err)
-      // Throw to rollback everything if accounting fails
-      throw err 
-    }
-  })
-
-  return { success: true, imported, totalValue: totalReceivableValue.toNumber() }
+      return { success: true, imported: rows.length, totalValue: totalValue.toNumber() }
+    }, { timeout: 30000 })
+  } catch (error) {
+    console.error("[Loan migration] Import failed", error)
+    return { error: "Could not complete the loan import. Preview the file again before retrying." }
+  }
 }
